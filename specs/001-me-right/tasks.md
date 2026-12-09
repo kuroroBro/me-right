@@ -37,3 +37,4 @@
 
 - [x] Intro phase: `startGame` -> `intro`, `advanceQuestion` opens question 1, `INTRO_AUTO_MS` (js/game.js); `buildIntro` + `video/intro.mp4` (js/main.js); tests for manual/auto pacing
 - [x] Winner celebration video (`video/win.mp4`, `MeRight-Win` in stickman-engine), name overlay, Tap-for-sound button, GONAPPS credit footer, six-rules intro video
+- [x] Background music loop + countdown ticks + host sound switch (`js/audio.js`, `audio/game-loop.wav`, `video/src/gamemusic.py`)

@@ -38,6 +38,7 @@ Host to phone push: `state` (a per-viewer snapshot, sent on every change), `room
 ## Changelog
 
 - v1 — rules engine, 85 questions, host + phone UI, deploy workflow.
+- v2.5 — host-screen audio (`js/audio.js`): looping quiz-show music during question/reveal phases (fades out for videos, lobby, end), WebAudio countdown ticks for 5..1 s, unlocked by the host's first click, switch persisted in localStorage. Phones are silent by design (a shared screen is the stage).
 - v2.4 — the end screen reveals third place, then second (4.2 s each, skippable, on host and phones, client-side), before the winner video. Ties use rank groups ("A & B"); with one or two players the missing places are skipped; nobody-scored skips the reveal.
 - v2.3 — the intro video is now the six-numbered-rules guide (43 s, made by the Mac 2 session, `INTRO_AUTO_MS` 50 s). The over screen on the host plays `video/win.mp4` (generic clip, winner name overlaid by the page at 3.2 s). A "Tap for sound" button covers autoplay-with-sound being blocked. A GONAPPS credit footer is on every screen.
 - v2.2 — the question pool is now themed on Japan and the Philippines: 114 questions (78 two-choice, 36 number), categories like "Japan · Food" and "Philippines · History". The general-knowledge pool (136) is in git history (`fb42627`). Facts are from memory and still need a fact-check.

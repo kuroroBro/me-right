@@ -5,6 +5,7 @@
 // renders from the same snapshot with viewerId = null, so the screen can never
 // show something a phone could not. Phones send join / answer / rename.
 
+import * as sound from "./audio.js";
 import * as G from "./game.js";
 import { POOL } from "./questions.js";
 import { hostRoom, joinRoom, normalizeCode } from "./room.js";
@@ -141,6 +142,7 @@ function onHostMessage(playerId, event, payload) {
 }
 
 function hostAction(act) {
+  sound.unlock(); // any host click is the permission browsers want before playing sound
   const now = Date.now();
   let r = {};
   if (act === "start") r = G.startGame(room, POOL, now);
@@ -297,6 +299,7 @@ async function pickChoice(i) {
 function render(st) {
   lastState = st;
   document.title = `Me Right${st.code ? ` · ${st.code}` : ""}`;
+  if (mode === "host") sound.scene(st.phase);
   if (st.phase !== "over") clearPodium();
   if (st.phase === "lobby") renderLobby(st);
   else if (st.phase === "over") renderOver(st);
@@ -681,6 +684,7 @@ function frame() {
     bar.style.transform = `scaleX(${Math.min(1, left / total)})`;
     $("timer").classList.toggle("low", left < 5000);
     $("secs").textContent = `${Math.ceil(left / 1000)}s`;
+    if (mode === "host") sound.countdown(Math.ceil(left / 1000));
   }
   requestAnimationFrame(frame);
 }
@@ -740,6 +744,15 @@ $("host-btn").addEventListener("click", startHost);
 $("join-btn").addEventListener("click", doJoin);
 $("code-input").addEventListener("keydown", (e) => e.key === "Enter" && doJoin());
 $("name-input").addEventListener("keydown", (e) => e.key === "Enter" && doJoin());
+function syncAudioButton() {
+  $("audio-toggle").textContent = sound.isOn() ? "♪ Sound on" : "♪ Sound off";
+}
+$("audio-toggle").addEventListener("click", () => {
+  sound.unlock();
+  sound.setOn(!sound.isOn());
+  syncAudioButton();
+});
+syncAudioButton();
 $("overlay-retry").addEventListener("click", reconnect);
 $("overlay-home").addEventListener("click", () => leaveRoom());
 window.addEventListener("pagehide", () => {
