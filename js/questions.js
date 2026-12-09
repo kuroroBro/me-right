@@ -25,7 +25,7 @@ export const BINARY = [
   // ---- Japan: history ----
   b("Japan · History", "Which Japanese city hosted the 1964 Summer Olympics?", "Tokyo", "Osaka"),
   b("Japan · History", "Which Japanese city hosted the 1972 Winter Olympics?", "Sapporo", "Nagano"),
-  b("Japan · History", "Which Japanese era came first?", "Edo period", "Meiji period"),
+  b("Japan · History", "Which came first: the Edo period or the Meiji period?", "Edo period", "Meiji period"),
   b("Japan · History", "Who founded the Tokugawa shogunate in 1603?", "Tokugawa Ieyasu", "Oda Nobunaga"),
   b("Japan · History", "Which American commodore sailed into Edo Bay in 1853?", "Matthew Perry", "Townsend Harris"),
   // ---- Japan: culture and food ----
@@ -69,7 +69,7 @@ export const BINARY = [
   b("Philippines · History", "Which country ruled the Philippines for more than 300 years?", "Spain", "Portugal"),
   b("Philippines · History", "On which date is Philippine Independence Day?", "June 12", "July 4"),
   // ---- Philippines: nature and food ----
-  b("Philippines · Nature", "Which is the Philippines' national bird?", "Philippine eagle", "Philippine cockatoo"),
+  b("Philippines · Nature", "Which is the Philippines' national bird?", "Philippine eagle", "Maya"),
   b("Philippines · Nature", "Which small primate with huge eyes is found on the Philippine island of Bohol?", "Tarsier", "Lemur"),
   b("Philippines · Nature", "Which fruit is the national fruit of the Philippines?", "Mango", "Banana"),
   b("Philippines · Nature", "Which flower is the national flower of the Philippines?", "Sampaguita", "Rose"),
@@ -86,14 +86,12 @@ export const BINARY = [
   b("Philippines · Culture", "What is the star-shaped Filipino Christmas lantern called?", "Parol", "Piñata"),
   b("Philippines · Culture", "Which Philippine festival in Cebu honours the Santo Niño?", "Sinulog", "Panagbenga"),
   b("Philippines · Culture", "Which Filipino gesture shows respect by touching an elder's hand to your forehead?", "Mano", "Wai"),
-  b("Philippines · Culture", "What does the Filipino word \"salamat\" mean?", "Thank you", "Sorry"),
-  b("Philippines · Culture", "What does the Filipino word \"maganda\" mean?", "Beautiful", "Delicious"),
   b("Philippines · Culture", "Which colourful extended jeep is a classic Philippine ride?", "Jeepney", "Tuk-tuk"),
   b("Philippines · Culture", "What is the national sport of the Philippines?", "Arnis", "Sipa"),
   b("Philippines · Pop", "Which Filipino boxer won world titles in eight weight divisions?", "Manny Pacquiao", "Nonito Donaire"),
   b("Philippines · Pop", "In which sport did Hidilyn Diaz win the Philippines' first Olympic gold?", "Weightlifting", "Boxing"),
   b("Philippines · Pop", "Which Filipina won Miss Universe in 2015?", "Pia Wurtzbach", "Catriona Gray"),
-  b("Philippines · Pop", "What kind of animal is Jollibee, the Philippine fast-food mascot?", "A bee", "A rooster"),
+  b("Philippines · Pop", "What kind of animal is Jollibee, the Philippine fast-food mascot?", "A bee", "Tutubi"),
   b("Philippines · Pop", "What is the Philippines' currency?", "Peso", "Ringgit"),
 ];
 
