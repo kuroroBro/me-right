@@ -147,7 +147,7 @@ function hostAction(act) {
   let r = {};
   if (act === "start") r = G.startGame(room, POOL, now);
   else if (act === "next") r = G.advanceQuestion(room, now);
-  else if (act === "replay") return flipVideo((v) => { v.currentTime = 0; videoScreen().classList.remove("flip-ended"); v.muted = false; v.volume = 1; syncSoundButton(v); v.play().catch(() => { v.muted = true; syncSoundButton(v); v.play().catch(() => {}); }); });
+  else if (act === "replay") { G.holdVideoPhase(room, now); return flipVideo((v) => { v.currentTime = 0; videoScreen().classList.remove("flip-ended"); v.muted = false; v.volume = 1; syncSoundButton(v); v.play().catch(() => { v.muted = true; syncSoundButton(v); v.play().catch(() => {}); }); }); }
   else if (act === "sound") return flipVideo((v) => { v.muted = !v.muted; if (!v.muted) v.volume = 1; syncSoundButton(v); });
   else if (act === "again") r = G.playAgain(room);
   else if (act === "close") {
@@ -300,6 +300,7 @@ function render(st) {
   lastState = st;
   document.title = `Me Right${st.code ? ` · ${st.code}` : ""}`;
   if (mode === "host") sound.scene(st.phase);
+  if (st.phase === "lobby" || st.phase === "question" || st.phase === "reveal") stopHostVideo();
   if (st.phase !== "over") clearPodium();
   if (st.phase === "lobby") renderLobby(st);
   else if (st.phase === "over") renderOver(st);
@@ -391,6 +392,36 @@ function renderPlay(st) {
 
 // ---------- Rules-flip video (host screen only) ----------
 
+// One <video> element is reused for every clip. Browsers only allow sound for an element that a
+// tap has started once, so it is primed by the host's first click and later clips (flip, winner)
+// can start with sound on their own, even minutes after the last tap.
+let hostVideo = null;
+let videoPrimed = false;
+const SILENT = "data:audio/wav;base64,UklGRmQGAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YUAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+function getHostVideo() {
+  if (!hostVideo) {
+    hostVideo = document.createElement("video");
+    hostVideo.id = "flip-video";
+    hostVideo.playsInline = true;
+    hostVideo.preload = "auto";
+  }
+  return hostVideo;
+}
+function primeVideo() {
+  if (videoPrimed) return;
+  videoPrimed = true;
+  const v = getHostVideo();
+  v.muted = false;
+  v.src = SILENT;
+  v.play().catch(() => {
+    videoPrimed = false; // not allowed yet: try again on the next tap
+  });
+}
+document.addEventListener("click", primeVideo, true);
+function stopHostVideo() {
+  if (hostVideo && !hostVideo.paused) hostVideo.pause();
+}
+
 const videoScreen = () => ($("flip-video") && $("flip-video").closest(".screen")) || $("screen-play");
 
 function flipVideo(fn) {
@@ -403,14 +434,19 @@ function syncSoundButton(v) {
   videoScreen().classList.toggle("flip-muted", v.muted); // shows the big "Tap for sound" button over the video
 }
 function setupFlipVideo() {
-  const v = $("flip-video");
-  if (!v) return;
+  const slot = document.querySelector(".video-slot");
+  if (!slot) return;
+  const v = getHostVideo();
+  slot.appendChild(v);
   const screen = videoScreen();
   const nameEl = document.querySelector(".win-name"); // winner video: the name appears with the reveal
-  if (nameEl) v.addEventListener("timeupdate", () => nameEl.classList.toggle("on", v.currentTime >= 3.2));
-  v.addEventListener("ended", () => screen.classList.add("flip-ended"));
-  v.addEventListener("error", () => screen.classList.add("flip-ended", "flip-novideo"));
-  // Browsers may refuse sound until the page has had a tap; fall back to muted playback.
+  v.ontimeupdate = nameEl ? () => nameEl.classList.toggle("on", v.currentTime >= 3.2) : null;
+  v.onended = () => screen.classList.add("flip-ended");
+  v.onerror = () => screen.classList.add("flip-ended", "flip-novideo");
+  v.muted = false;
+  v.volume = 1;
+  v.src = slot.dataset.src;
+  // If the browser still refuses sound, fall back to muted playback and the "Tap for sound" button.
   v.play().catch(() => {
     v.muted = true;
     syncSoundButton(v);
@@ -439,7 +475,7 @@ function buildFlip(st) {
   }
   const auto = st.settings.revealAdvanceSeconds > 0;
   return `<div class="flip flip-host">
-      <div class="flip-video"><video id="flip-video" src="video/flip.mp4" playsinline preload="auto"></video><button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
+      <div class="flip-video"><div class="video-slot" data-src="video/flip.mp4"></div><button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
       <div class="flip-side">
         ${text}
         <div class="standings">${rows}</div>
@@ -463,7 +499,7 @@ function buildIntro(st) {
   }
   const auto = st.settings.revealAdvanceSeconds > 0;
   return `<div class="flip flip-host">
-      <div class="flip-video"><video id="flip-video" src="video/intro.mp4" playsinline preload="auto"></video><button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
+      <div class="flip-video"><div class="video-slot" data-src="video/intro.mp4"></div><button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
       <div class="flip-side">
         ${text}
         <div class="flip-controls">
@@ -608,7 +644,7 @@ function renderOver(st) {
       const small = winners.map((w) => w.name).join(" & ").length > 14 ? " small" : "";
       $("screen-over").classList.remove("flip-ended", "flip-novideo", "flip-muted");
       $("screen-over").innerHTML = `<div class="flip flip-host win-host">
-        <div class="flip-video"><video id="flip-video" src="video/win.mp4" playsinline preload="auto"></video>
+        <div class="flip-video"><div class="video-slot" data-src="video/win.mp4"></div>
           ${top > 0 ? `<div class="win-name${small}">${winnerNames}</div>` : ""}
           <button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
         <div class="flip-side">

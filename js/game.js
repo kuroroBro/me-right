@@ -363,6 +363,15 @@ export function advanceQuestion(room, now) {
   return {};
 }
 
+// The host replayed the rules video: keep the intro / flip card up for another full video
+// (only matters on auto pace, where it would otherwise start the round on its original timer).
+export function holdVideoPhase(room, now) {
+  if (room.phase === "intro") room.introStartedAt = now;
+  else if (room.phase === "flip") room.flipStartedAt = now;
+  else return { error: "No rules video is showing" };
+  return {};
+}
+
 // Drives the clock. Returns true when the phase changed (caller should push state).
 export function tickRoom(room, now) {
   if (room.phase === "question") {

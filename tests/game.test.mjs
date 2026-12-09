@@ -439,3 +439,13 @@ test("start opens the how-to-play intro; nothing is asked or hidden-leaked until
   assert.equal(g.tickRoom(auto, T0 + g.INTRO_AUTO_MS), true);
   assert.equal(auto.phase, "question");
 });
+
+test("replaying the rules video restarts the auto-pace timer", () => {
+  const auto = room({ revealAdvanceSeconds: 5 });
+  g.startGame(auto, [B, N], T0, noFlip);
+  assert.deepEqual(g.holdVideoPhase(auto, T0 + 40000), {});
+  assert.equal(g.tickRoom(auto, T0 + g.INTRO_AUTO_MS), false, "the original deadline no longer applies");
+  assert.equal(g.tickRoom(auto, T0 + 40000 + g.INTRO_AUTO_MS), true);
+  assert.equal(auto.phase, "question");
+  assert.match(g.holdVideoPhase(auto, T0 + 1).error, /No rules video/);
+});
