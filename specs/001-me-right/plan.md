@@ -1,0 +1,41 @@
+# Me Right — Plan
+
+## Architecture
+
+```
+index.html            screens (home, lobby, question, reveal, over), host and player variants
+css/style.css         dark, loud, mobile first
+js/game.js            pure rules: rooms, deck, answers, scoring, redaction (no DOM)
+js/questions.js       data only: BINARY and NUMBER question pools
+js/room.js            PeerJS transport (host / join), game-agnostic
+js/storage.js         localStorage: settings, name, resume session
+js/main.js            UI + glue: host loop, phone client, rendering
+tests/                node --test (engine, questions, storage)
+```
+
+Host-authoritative over the public PeerJS broker (`?broker=host:port` for a self-hosted one). PeerJS id prefix `meright-room-` so rooms never collide with the sibling games.
+
+## Decisions
+
+1. **Host = shared display, not a player.** Phones are the controllers. Keeps one rule: the host screen is a render target of the *redacted* state. Deviation from `one-percent`, which lets the host play along.
+2. **Redaction at the network level.** `toPublicState(room, viewerId, now)` omits `correctIndex`, the per-choice base points, and every other player's choice until phase `reveal`. The host UI uses `viewerId = null`.
+3. **Scoring by distance rank, not raw distance.** Raw distance would make a question like "year" pay differently from "metres". Rank (1..3) is scale-free and easy to explain. 2-choice questions pay a flat 200 (equal to rank 2).
+4. **Speed from host receive time.** Latency is a few tens of ms against a 15 s timer; accepted.
+5. **Right answers score 0**, and the winner is the highest score. A table that all answers right gets a joke line.
+6. **No-timer mode is not offered**: speed is the point. Timer 5 to 60 s.
+7. **Question data authored as facts only** (stable, non-disputed answers). Number options are validated by tests to have distinct distances, so ranks never tie.
+
+## Message protocol (phone to host, acked)
+
+| event | payload | effect |
+|---|---|---|
+| `join` | `{ name, resumeToken }` | add or rebind a seat |
+| `answer` | `{ choiceIndex }` | lock in a choice |
+| `rename` | `{ name }` | lobby only |
+
+Host to phone push: `state` (a per-viewer snapshot, sent on every change), `roomClosed`.
+
+## Changelog
+
+- v1 — rules engine, 85 questions, host + phone UI, deploy workflow.
+- v2 — the rules flip at the halfway point. Decision: the question count must be even, so both halves are the same size; decks are trimmed to an even length when the pool is short. First half = wrong answers score (as v1). Second half = only the right answer scores (base 200 for 2 choices, 300 for 4 choices, same speed factor, +100 for the first right answer). A `flip` phase shows a card for 5 s (host can skip) so nobody answers under the old rules by habit; the next question stays hidden until the card is gone. +50 questions (136 total). The flip card became a short explainer video on the host screen (`video/flip.mp4`) with Skip, Replay and Sound controls; phones keep a text card. Decision: the host, not a timer, ends the flip phase (only auto-pace games continue by themselves, after 30 s), so the operator can repeat the rules as often as the table needs.

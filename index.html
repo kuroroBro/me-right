@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Me Right</title>
+  <meta name="description" content="A free party quiz played on everyone's phones where you score by being wrong, until halfway when the rules flip and you score by being right." />
+  <meta name="theme-color" content="#14081f" />
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%99%83%3C/text%3E%3C/svg%3E" />
+</head>
+<body>
+  <main id="app">
+
+    <!-- Home -->
+    <section id="screen-home" class="screen">
+      <h1 class="title">Me <span>Right</span></h1>
+      <p class="tagline">The quiz where being wrong wins. Be wrong. Be fast. Be far.</p>
+
+      <div class="panel">
+        <h2>Join on your phone</h2>
+        <label for="name-input">Your name</label>
+        <input id="name-input" maxlength="20" placeholder="e.g. Sam" autocomplete="off" />
+        <div class="join-row">
+          <input id="code-input" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" />
+          <button id="join-btn" class="btn btn-primary">Join</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Host on the big screen</h2>
+        <p class="muted">Open this page on the TV or laptop. Everyone else plays from their phone.</p>
+        <button id="host-btn" class="btn btn-gold">Host a game</button>
+      </div>
+
+      <p id="home-error" class="error" role="alert"></p>
+
+      <details class="rules">
+        <summary>How to play</summary>
+        <ul>
+          <li>Every question appears on the big screen and on every phone. Pick an answer in secret.</li>
+          <li><strong>First half: you score by being wrong.</strong> Getting it right scores nothing. <strong>Halfway, the rules flip</strong> and you score by being right.</li>
+          <li>Questions with a word answer have <strong>2 choices</strong>. Questions with a number answer have <strong>4 choices</strong>: the further your wrong number is from the truth, the more it pays.</li>
+          <li>Faster is better: an instant wrong answer pays double a wrong answer at the buzzer, and the first player to score each round gets a bonus.</li>
+          <li>Nobody sees anyone's pick until the reveal. Highest score after the last question wins.</li>
+          <li>No accounts, no ads, no tracking.</li>
+        </ul>
+      </details>
+      <a href="https://gondoit.work/" class="home-link">&larr; GONAPPS</a>
+    </section>
+
+    <!-- Lobby (host and phone) -->
+    <section id="screen-lobby" class="screen hidden"></section>
+
+    <!-- Question and reveal (host and phone) -->
+    <section id="screen-play" class="screen hidden"></section>
+
+    <!-- Final standings -->
+    <section id="screen-over" class="screen hidden"></section>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+    <div id="overlay" class="overlay hidden" role="alertdialog" aria-live="assertive">
+      <div class="overlay-box">
+        <p id="overlay-msg"></p>
+        <div class="overlay-actions">
+          <button id="overlay-retry" class="btn btn-primary">Reconnect</button>
+          <button id="overlay-home" class="btn">Leave</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="vendor/peerjs.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

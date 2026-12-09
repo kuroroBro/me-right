@@ -1,0 +1,143 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+:root{--bg:#14081f;--bg2:#1f1032;--card:#281645;--line:#3b2461;--text:#f6efff;--muted:#b7a6d6;--pink:#ff3d7f;--gold:#ffd23f;--cyan:#35e0d3;--violet:#9b7bff;--coral:#ff7a59;--good:#3ddc84}
+*{box-sizing:border-box;margin:0}
+html,body{width:1920px;height:1080px;overflow:hidden;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+#stage{position:relative;width:1920px;height:1080px;background:radial-gradient(1500px 900px at 85% -10%,#3a1a66 0%,transparent 60%),var(--bg)}
+.scene{position:absolute;inset:0;display:none}
+.abs{position:absolute}
+.title{font-weight:900;letter-spacing:-.02em;line-height:1}
+.title b{color:var(--pink);display:inline-block;text-shadow:0 0 60px #ff3d7f88}
+.cap{position:absolute;left:0;right:0;text-align:center;font-weight:800;font-size:68px;text-wrap:balance}
+.cap em{font-style:normal;color:var(--gold)}
+.cap.pink em{color:var(--pink)}
+.tv{position:absolute;background:#0b0414;border:14px solid #000;border-radius:26px;box-shadow:0 30px 80px #000a;overflow:hidden}
+.tv .in{position:absolute;inset:0;background:radial-gradient(900px 500px at 85% -10%,#3a1a66,transparent 60%),var(--bg);padding:30px 40px}
+.phone{position:absolute;background:#0b0414;border:12px solid #000;border-radius:54px;box-shadow:0 30px 80px #000a;overflow:hidden}
+.phone .in{position:absolute;inset:0;background:var(--bg);padding:44px 22px}
+.q{font-weight:800;line-height:1.15;text-align:center}
+.ch{display:flex;align-items:center;gap:14px;font-weight:800;color:#160828;border-radius:18px;padding:0 20px}
+.ch .l{background:#160828;border-radius:10px;display:grid;place-items:center;flex:none}
+.c1{background:var(--coral)}.c1 .l{color:var(--coral)}
+.c2{background:var(--cyan)}.c2 .l{color:var(--cyan)}
+.c3{background:var(--gold)}.c3 .l{color:var(--gold)}
+.c4{background:var(--violet)}.c4 .l{color:var(--violet)}
+.tag{position:absolute;font-weight:900;text-align:center;border-radius:14px;padding:10px 18px}
+.bar{position:absolute;bottom:0;left:0;right:0;border-radius:14px 14px 0 0}
+.row{position:absolute;left:0;right:0;display:grid;grid-template-columns:70px 1fr 200px 200px;align-items:center;font-weight:800;font-size:54px;background:var(--card);border:2px solid var(--line);border-radius:20px;padding:0 30px;height:120px}
+.row small{display:block;color:var(--gold);font-size:28px;font-weight:700}
+.tap{position:absolute;width:70px;height:70px;border-radius:50%;background:#fff6;border:5px solid #fff;pointer-events:none}
+</style></head><body><div id="stage"></div>
+<script>
+const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+const seg=(t,a,b)=>clamp((t-a)/(b-a));
+const eo=p=>1-Math.pow(1-p,3);
+const eb=p=>{const c=1.70158,d=c+1;return 1+d*Math.pow(p-1,3)+c*Math.pow(p-1,2)};
+const el=(h)=>{const d=document.createElement('div');d.innerHTML=h.trim();return d.firstChild};
+const S=(e,o)=>{const x=o.x??0,y=o.y??0,s=o.s??1,r=o.r??0;e.style.opacity=o.o??1;e.style.transform=`translate(${x}px,${y}px) rotate(${r}deg) scale(${s})`};
+const stage=document.getElementById('stage');
+const scenes=[];
+function scene(a,b,html,update){const e=el(`<div class="scene">${html}</div>`);stage.appendChild(e);scenes.push({a,b,e,update,q:s=>e.querySelector(s),qa:s=>[...e.querySelectorAll(s)]});return scenes.at(-1)}
+const type=(txt,p)=>txt.slice(0,Math.floor(txt.length*clamp(p)));
+
+// ---- A: hook (0-4)
+scene(0,4,`
+ <div class="abs title" id="t" style="left:0;right:0;top:300px;text-align:center;font-size:300px">Me <b id="r">Right</b></div>
+ <div class="abs" id="s" style="left:0;right:0;top:640px;text-align:center;font-size:76px;font-weight:800;color:var(--muted)">The quiz where <span style="color:var(--gold)">being wrong</span> wins.</div>`,
+(sc,t)=>{S(sc.q('#t'),{o:eo(seg(t,0,.5)),s:.85+.15*eo(seg(t,0,.7))});S(sc.q('#r'),{r:-4*eb(seg(t,.3,1)),s:1});S(sc.q('#s'),{o:eo(seg(t,1.1,1.7)),y:30*(1-eo(seg(t,1.1,1.7)))})});
+
+// ---- B: two choices (4-10.5)
+const BQ="Which came first, the Game Boy or the Super Famicom?";
+scene(4,10.5,`
+ <div class="cap" style="top:60px" id="c1">Everyone answers on their <em>own phone</em></div>
+ <div class="tv" style="left:110px;top:250px;width:1100px;height:640px"><div class="in">
+   <div style="display:flex;justify-content:space-between;font-weight:800;color:var(--muted);font-size:26px"><span>Question 1 of 10</span><span style="background:var(--violet);color:#12062a;border-radius:99px;padding:2px 16px">Pop culture</span></div>
+   <div class="q" id="bq" style="font-size:54px;margin-top:40px;height:140px"></div>
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:30px">
+     <div class="ch c1" id="bA" style="height:150px;font-size:44px"><span class="l" style="width:56px;height:56px;font-size:30px">A</span>Super Famicom</div>
+     <div class="ch c2" id="bB" style="height:150px;font-size:44px"><span class="l" style="width:56px;height:56px;font-size:30px">B</span>Game Boy</div></div>
+ </div></div>
+ <div class="phone" style="left:1330px;top:190px;width:430px;height:700px"><div class="in">
+   <div class="q" style="font-size:34px;margin-top:30px">${BQ}</div>
+   <div class="ch c1" id="pA" style="height:170px;font-size:36px;margin-top:40px"><span class="l" style="width:48px;height:48px;font-size:26px">A</span>Super Famicom</div>
+   <div class="ch c2" id="pB" style="height:170px;font-size:36px;margin-top:20px;"><span class="l" style="width:48px;height:48px;font-size:26px">B</span>Game Boy</div>
+   <div id="lock" style="text-align:center;font-weight:800;color:var(--good);margin-top:30px;font-size:30px">Locked in!</div>
+ </div></div>
+ <div class="tap" id="tap"></div>
+ <div class="cap pink" id="c2" style="top:930px;font-size:72px">Pick the <em>WRONG</em> answer. Game Boy came first.</div>`,
+(sc,t)=>{
+  S(sc.q('#c1'),{o:eo(seg(t,.1,.6))});
+  sc.q('#bq').textContent=type(BQ,seg(t,.6,2));
+  const p=eo(seg(t,2.6,3)); const A=sc.q('#pA');
+  sc.q('#tap').style.left=(1330+30+120-35+(1-p)*140)+'px'; sc.q('#tap').style.top=(190+270-35+(1-p)*160)+'px';
+  S(sc.q('#tap'),{o:seg(t,2.4,2.7)*(1-seg(t,3.5,3.8)),s:1-.25*seg(t,3,3.15)});
+  A.style.outline=t>3.1?'6px solid #fff':'none'; A.style.outlineOffset='3px';
+  sc.q('#pB').style.opacity=t>3.1?.4:1;
+  S(sc.q('#lock'),{o:seg(t,3.2,3.5)});
+  const w=seg(t,4.2,4.8); const a=sc.q('#bA'); a.style.boxShadow=`0 0 ${50*w}px ${10*w}px #ff3d7f`; sc.q('#bB').style.filter=`grayscale(${.85*w}) brightness(${1-.3*w})`;
+  S(sc.q('#c2'),{o:eo(seg(t,4.1,4.6)),y:20*(1-eo(seg(t,4.1,4.6)))});
+});
+
+// ---- C: four choices (10.5-17)
+const NQ="How many seconds are in an hour?";
+const vals=[["360","c1",300,"farthest","300"],["3000","c2",100,"nearest","100"],["3600","c3",0,"RIGHT","0"],["6000","c4",200,"middle","200"]];
+scene(10.5,17,`
+ <div class="cap" style="top:50px" id="d1">Number questions have <em>4 choices</em></div>
+ <div class="q" id="nq" style="position:absolute;left:0;right:0;top:200px;font-size:84px"></div>
+ ${vals.map((v,i)=>`
+  <div class="abs" id="k${i}" style="left:${150+i*420}px;top:350px;width:380px">
+   <div class="ch ${v[1]}" style="height:150px;font-size:66px;justify-content:center;position:relative"><span class="l" style="position:absolute;left:14px;top:14px;width:40px;height:40px;font-size:24px">${'ABCD'[i]}</span>${v[0]}</div>
+   <div style="position:relative;height:230px;margin-top:20px"><div class="bar ${v[1]}" id="b${i}" style="height:0"></div></div>
+   <div class="tag" id="g${i}" style="left:0;right:0;top:410px;font-size:36px;background:${v[2]?'var(--card)':'#3a3a4a'};border:3px solid ${v[2]?'var(--pink)':'#667'}">${v[2]?`${v[3]} wrong<br><span style="font-size:60px;color:var(--gold)">${v[4]}</span>`:`${v[3]}<br><span style="font-size:60px;color:var(--muted)">0</span>`}</div>
+  </div>`).join('')}
+ <div class="cap pink" id="d2" style="top:930px;font-size:70px">The farther from the truth, the <em>more it pays</em></div>`,
+(sc,t)=>{
+  S(sc.q('#d1'),{o:eo(seg(t,.1,.6))}); sc.q('#nq').textContent=type(NQ,seg(t,.4,1.4));
+  vals.forEach((v,i)=>{const p=eo(seg(t,1.2+i*.12,1.7+i*.12)); S(sc.q('#k'+i),{o:p,y:40*(1-p)});
+    sc.q('#b'+i).style.height=(v[2]?v[2]*.75:6)*eo(seg(t,2.3+i*.25,3.2+i*.25))+'px';
+    S(sc.q('#g'+i),{o:eo(seg(t,3+i*.25,3.5+i*.25)),y:0});});
+  S(sc.q('#d2'),{o:eo(seg(t,4.4,4.9))});
+});
+
+// ---- D: speed (17-23)
+scene(17,23,`
+ <div class="cap" style="top:70px" id="e1">Be <em>fast</em>. Wrong answers pay more the sooner you lock in.</div>
+ <div class="abs" style="left:160px;right:160px;top:330px;height:70px;background:var(--bg2);border:3px solid var(--line);border-radius:99px;overflow:hidden"><div id="tb" style="height:100%;width:100%;background:linear-gradient(90deg,var(--pink),var(--gold));transform-origin:left"></div></div>
+ <div class="abs" id="mult" style="left:0;right:0;top:450px;text-align:center;font-weight:900;font-size:240px;line-height:1;color:var(--gold)">x1.00</div>
+ <div class="abs" id="ex" style="left:0;right:0;top:720px;text-align:center;font-weight:800;font-size:64px">Farthest wrong answer: <span id="pts" style="color:var(--pink)">300</span> points</div>
+ <div class="tag" id="fw" style="left:560px;top:850px;width:800px;font-size:60px;background:var(--pink);color:#fff;box-shadow:0 0 60px #ff3d7f88">First to flop: +100 bonus</div>`,
+(sc,t)=>{
+  S(sc.q('#e1'),{o:eo(seg(t,.1,.6))});
+  const f=seg(t,.8,4.3); sc.q('#tb').style.transform=`scaleX(${1-f})`;
+  const m=1-.5*f; sc.q('#mult').textContent='x'+m.toFixed(2); sc.q('#pts').textContent=Math.round(300*m/5)*5;
+  sc.q('#mult').style.color=f>.7?'var(--pink)':'var(--gold)';
+  const p=eb(seg(t,4.6,5.1)); S(sc.q('#fw'),{o:seg(t,4.6,4.8),s:.6+.4*p,r:-2*p});
+});
+
+// ---- E: reveal board (23-29)
+const rows=[["Ann","first to flop +100","+290",290,"#ff3d7f"],["Ben","","+195",195,null],["Cy","(right answer)","0",0,null]];
+scene(23,29,`
+ <div class="cap" style="top:70px" id="f1">Everyone's picks are revealed together</div>
+ <div class="abs" style="left:380px;right:380px;top:260px">
+ ${rows.map((r,i)=>`<div class="row" id="w${i}" style="top:${i*150}px"><span style="color:var(--muted)">${i+1}</span><span>${r[0]}${r[1]?`<small ${i==2?'style="color:var(--muted)"':''}>${r[1]}</small>`:''}</span><span style="color:${r[3]?'var(--gold)':'var(--muted)'}" id="p${i}">${r[2]}</span><span id="s${i}" style="text-align:right">${r[3]}</span></div>`).join('')}
+ </div>
+ <div class="cap" id="f2" style="top:800px;font-size:84px">Highest score wins <span style="color:var(--gold)">🏆</span></div>`,
+(sc,t)=>{
+  S(sc.q('#f1'),{o:eo(seg(t,.1,.6))});
+  rows.forEach((r,i)=>{const p=eo(seg(t,.8+i*.35,1.4+i*.35)); S(sc.q('#w'+i),{o:p,x:120*(1-p)});
+    const c=eo(seg(t,1.8+i*.2,3)); sc.q('#s'+i).textContent=Math.round(r[3]*c); sc.q('#p'+i).style.opacity=seg(t,1.4+i*.35,1.8+i*.35);});
+  const w=seg(t,3.4,4); sc.q('#w0').style.borderColor=w>0?'var(--pink)':'var(--line)'; sc.q('#w0').style.boxShadow=`0 0 ${40*w}px #ff3d7f88`;
+  S(sc.q('#f2'),{o:eo(seg(t,3.6,4.2)),y:20*(1-eo(seg(t,3.6,4.2)))});
+});
+
+// ---- F: outro (29-33)
+scene(29,33,`
+ <div class="abs title" id="o1" style="left:0;right:0;top:280px;text-align:center;font-size:280px">Me <b id="o2">Right</b></div>
+ <div class="abs" id="o3" style="left:0;right:0;top:600px;text-align:center;font-size:86px;font-weight:800">Be <span style="color:var(--gold)">wrong</span>. Be <span style="color:var(--cyan)">fast</span>. Be <span style="color:var(--pink)">far</span>.</div>
+ <div class="abs" id="o4" style="left:0;right:0;top:790px;text-align:center;font-size:48px;font-weight:700;color:var(--muted)">Free · No accounts · Play on your phones</div>`,
+(sc,t)=>{S(sc.q('#o1'),{o:eo(seg(t,0,.5)),s:.9+.1*eo(seg(t,0,.8))});S(sc.q('#o2'),{r:-4});S(sc.q('#o3'),{o:eo(seg(t,.6,1.2)),y:30*(1-eo(seg(t,.6,1.2)))});S(sc.q('#o4'),{o:eo(seg(t,1.4,2))})});
+
+window.DURATION=33;
+window.render=(t)=>{for(const s of scenes){const on=t>=s.a&&t<s.b;s.e.style.display=on?'block':'none';if(on){const lt=t-s.a;const o=Math.min(seg(t,s.a,s.a+.35),1-seg(t,s.b-.35,s.b));s.e.style.opacity=s.a===0?Math.min(1,1-seg(t,s.b-.35,s.b)):o;s.update(s,lt)}}};
+window.render(0);
+</script></body></html>

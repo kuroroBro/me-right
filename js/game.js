@@ -1,0 +1,449 @@
+// Pure game logic for Me Right: no DOM, no network, fully unit-testable.
+// See specs/001-me-right/{spec,plan}.md.
+//
+// The twist: you score by being WRONG, fast and far.
+//  - A 2-choice question (non-number answer) has one right and one wrong choice.
+//  - A 4-choice question (number answer) has one right and three wrong choices;
+//    the wrong choice farthest from the truth pays the most.
+//  - A wrong answer pays  base x speedFactor  (+ a bonus for the first wrong
+//    answer of the round). A right answer, or no answer, pays 0.
+// `now` (ms epoch) is always passed in so every rule is deterministic in tests.
+
+export const MIN_PLAYERS = 1;
+export const MAX_PLAYERS = 12;
+export const MIN_TIMER = 5;
+export const MAX_TIMER = 60;
+export const MIN_QUESTIONS = 4; // always even: the second half plays by flipped rules
+export const MAX_QUESTIONS = 30;
+export const MIXES = ["mixed", "binary", "number"];
+export const SCORING = {
+  binaryBase: 200, // flat base for a 2-choice question's single wrong choice
+  rankStep: 100, // 4-choice: base = rankStep x (1 nearest wrong .. 3 farthest wrong)
+  firstWrongBonus: 100,
+  rightBinary: 200, // second half: base for the single right choice of a 2-choice question
+  rightNumber: 300, // second half: base for the right choice of a 4-choice question
+  firstRightBonus: 100, // second half: first player to be right
+  minSpeedFactor: 0.5, // speed factor at the buzzer; 1.0 for an instant answer
+  roundTo: 5,
+};
+export const FLIP_AUTO_MS = 30000; // auto-pace mode only: how long the rules-flip video/card stays up (the video is ~21 s)
+export const DEFAULT_SETTINGS = {
+  questionCount: 10,
+  timerSeconds: 15,
+  revealAdvanceSeconds: 0, // 0 = the host taps Next
+  mix: "mixed",
+};
+
+const clampInt = (v, lo, hi, fallback) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+};
+
+// The game is split in half (wrong answers score, then right answers score), so the count is even.
+const evenCount = (n) => (n % 2 === 0 ? n : n + 1 <= MAX_QUESTIONS ? n + 1 : n - 1);
+
+export function sanitizeSettings(raw = {}) {
+  return {
+    questionCount: evenCount(clampInt(raw.questionCount, MIN_QUESTIONS, MAX_QUESTIONS, DEFAULT_SETTINGS.questionCount)),
+    timerSeconds: clampInt(raw.timerSeconds, MIN_TIMER, MAX_TIMER, DEFAULT_SETTINGS.timerSeconds),
+    revealAdvanceSeconds: clampInt(raw.revealAdvanceSeconds, 0, 30, DEFAULT_SETTINGS.revealAdvanceSeconds),
+    mix: MIXES.includes(raw.mix) ? raw.mix : DEFAULT_SETTINGS.mix,
+  };
+}
+
+// ---------- Deck building ----------
+
+export function shuffle(arr, rng = Math.random) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+export function formatNumber(n, unit = "") {
+  return Number(n).toLocaleString("en-US") + unit;
+}
+
+// Pool entries:
+//   { t: "b", c, q, r, w }          2-choice: right answer r, wrong answer w
+//   { t: "n", c, q, a, w: [x,y,z], u? }  4-choice: number a, three wrong numbers, optional unit suffix u
+// Deck entries (what the engine plays):
+//   { key, type, c, q, choices: [string], correctIndex, base: [points per choice, 0 for the right one] }
+export function makeQuestion(e, rng = Math.random) {
+  if (e.t === "b") {
+    const flip = rng() < 0.5;
+    const choices = flip ? [e.w, e.r] : [e.r, e.w];
+    const correctIndex = flip ? 1 : 0;
+    return {
+      key: `b:${e.q}`,
+      type: "binary",
+      c: e.c,
+      q: e.q,
+      choices,
+      correctIndex,
+      base: choices.map((_, i) => (i === correctIndex ? 0 : SCORING.binaryBase)),
+      rightBase: SCORING.rightBinary,
+    };
+  }
+  const values = [e.a, ...e.w].sort((x, y) => x - y);
+  const correctIndex = values.indexOf(e.a);
+  const dists = [...new Set(values.filter((v) => v !== e.a).map((v) => Math.abs(v - e.a)))].sort((x, y) => x - y);
+  return {
+    key: `n:${e.q}`,
+    type: "number",
+    c: e.c,
+    q: e.q,
+    choices: values.map((v) => formatNumber(v, e.u || "")),
+    correctIndex,
+    base: values.map((v) => (v === e.a ? 0 : (dists.indexOf(Math.abs(v - e.a)) + 1) * SCORING.rankStep)),
+    rightBase: SCORING.rightNumber,
+  };
+}
+
+export function buildDeck(pool, { count = DEFAULT_SETTINGS.questionCount, mix = "mixed" } = {}, rng = Math.random) {
+  const wanted = mix === "binary" ? ["b"] : mix === "number" ? ["n"] : ["b", "n"];
+  const eligible = shuffle(pool.filter((e) => wanted.includes(e.t)), rng);
+  let n = Math.min(count, eligible.length);
+  if (n > 1) n -= n % 2; // keep the two halves the same size
+  return eligible.slice(0, n).map((e) => makeQuestion(e, rng));
+}
+
+// ---------- Room ----------
+
+export function createRoom(code, settings = {}) {
+  const s = sanitizeSettings(settings);
+  return {
+    code,
+    phase: "lobby", // lobby | question | reveal | flip | over
+    players: [],
+    deck: [],
+    qIndex: 0,
+    questionStartedAt: null,
+    revealStartedAt: null,
+    flipStartedAt: null,
+    lastResult: null,
+    winnerIds: null,
+    answerSeq: 0,
+    ...s,
+  };
+}
+
+export function getPlayer(room, playerId) {
+  return room.players.find((p) => p.id === playerId) || null;
+}
+
+export function connectedPlayers(room) {
+  return room.players.filter((p) => p.connected);
+}
+
+const cleanName = (name) => String(name || "").trim().slice(0, 20);
+const nameTaken = (room, name, exceptId = null) =>
+  room.players.some((p) => p.id !== exceptId && p.name.toLowerCase() === name.toLowerCase());
+
+export function addPlayer(room, playerId, name, resumeToken = null) {
+  if (room.phase !== "lobby") return { error: "Game already in progress" };
+  if (room.players.length >= MAX_PLAYERS) return { error: `Room is full (${MAX_PLAYERS} players max)` };
+  const trimmed = cleanName(name);
+  if (!trimmed) return { error: "Name is required" };
+  if (nameTaken(room, trimmed)) return { error: "That name is already taken in this room" };
+  const player = {
+    id: playerId,
+    name: trimmed,
+    score: 0,
+    connected: true,
+    resumeToken, // private; never included in a public snapshot
+    choiceIndex: null,
+    answeredAt: null,
+    answerSeq: null,
+    lastPoints: 0,
+  };
+  room.players.push(player);
+  return { player };
+}
+
+// Rebind a returning phone's new ephemeral PeerJS id to its old seat. Only the
+// private resume token counts: names are visible to everyone.
+export function rejoinPlayer(room, playerId, resumeToken) {
+  if (!resumeToken) return { error: "No saved seat found" };
+  const player = room.players.find((p) => p.resumeToken === resumeToken);
+  if (!player) return { error: "No saved seat found" };
+  player.id = playerId;
+  player.connected = true;
+  return { player };
+}
+
+export function renamePlayer(room, playerId, name) {
+  const player = getPlayer(room, playerId);
+  if (!player) return { error: "You are not in this room" };
+  const trimmed = cleanName(name);
+  if (!trimmed) return { error: "Name is required" };
+  if (nameTaken(room, trimmed, playerId)) return { error: "That name is already taken in this room" };
+  player.name = trimmed;
+  return {};
+}
+
+// In the lobby a leaving player simply disappears (their name is freed).
+// Once the game has started the seat is kept, offline, so the phone can rejoin.
+export function removePlayer(room, playerId) {
+  const player = getPlayer(room, playerId);
+  if (!player) return;
+  if (room.phase === "lobby") room.players = room.players.filter((p) => p !== player);
+  else player.connected = false;
+}
+
+export function setSettings(room, patch) {
+  if (room.phase !== "lobby") return { error: "Settings can only change in the lobby" };
+  Object.assign(room, sanitizeSettings({ ...currentSettings(room), ...patch }));
+  return {};
+}
+
+export function currentSettings(room) {
+  return {
+    questionCount: room.questionCount,
+    timerSeconds: room.timerSeconds,
+    revealAdvanceSeconds: room.revealAdvanceSeconds,
+    mix: room.mix,
+  };
+}
+
+// ---------- Play ----------
+
+export function currentQuestion(room) {
+  return room.deck[room.qIndex] || null;
+}
+
+export function deadlineOf(room) {
+  return room.questionStartedAt === null ? null : room.questionStartedAt + room.timerSeconds * 1000;
+}
+
+function resetAnswers(room) {
+  for (const p of room.players) {
+    p.choiceIndex = null;
+    p.answeredAt = null;
+    p.answerSeq = null;
+    p.lastPoints = 0;
+  }
+}
+
+// First half: wrong answers score. Second half: right answers score.
+export function flipIndex(deckLength) {
+  const half = Math.floor(deckLength / 2);
+  return half > 0 ? deckLength - half : null;
+}
+export function modeOf(room, index = room.qIndex) {
+  const f = flipIndex(room.deck.length);
+  return f !== null && index >= f ? "right" : "wrong";
+}
+
+export function startGame(room, pool, now, rng = Math.random) {
+  if (room.phase !== "lobby") return { error: "Game already started" };
+  if (connectedPlayers(room).length < MIN_PLAYERS) return { error: "Need at least one player" };
+  const deck = buildDeck(pool, { count: room.questionCount, mix: room.mix }, rng);
+  if (deck.length === 0) return { error: "No questions available for this mix" };
+  room.deck = deck;
+  room.qIndex = 0;
+  room.winnerIds = null;
+  room.lastResult = null;
+  room.answerSeq = 0;
+  for (const p of room.players) p.score = 0;
+  resetAnswers(room);
+  room.phase = "question";
+  room.questionStartedAt = now;
+  return {};
+}
+
+export function submitAnswer(room, playerId, choiceIndex, now) {
+  if (room.phase !== "question") return { error: "No question is open" };
+  const player = getPlayer(room, playerId);
+  if (!player) return { error: "You are not in this room" };
+  if (player.choiceIndex !== null) return { error: "You already locked in" };
+  const q = currentQuestion(room);
+  if (!Number.isInteger(choiceIndex) || choiceIndex < 0 || choiceIndex >= q.choices.length) {
+    return { error: "Not a valid choice" };
+  }
+  if (now > deadlineOf(room)) return { error: "Time's up" };
+  player.choiceIndex = choiceIndex;
+  player.answeredAt = now;
+  player.answerSeq = ++room.answerSeq;
+  return {};
+}
+
+export function allAnswered(room) {
+  const live = connectedPlayers(room);
+  return live.length > 0 && live.every((p) => p.choiceIndex !== null);
+}
+
+const roundTo = (n, step) => Math.round(n / step) * step;
+
+export function speedFactor(elapsedMs, timerSeconds) {
+  const total = timerSeconds * 1000;
+  const remaining = Math.min(1, Math.max(0, (total - elapsedMs) / total));
+  return SCORING.minSpeedFactor + (1 - SCORING.minSpeedFactor) * remaining;
+}
+
+export function resolveQuestion(room, now) {
+  if (room.phase !== "question") return { error: "No question is open" };
+  const q = currentQuestion(room);
+  const mode = modeOf(room);
+  const scores = (p) => p.choiceIndex !== null && (mode === "right" ? p.choiceIndex === q.correctIndex : p.choiceIndex !== q.correctIndex);
+  const scorers = room.players.filter(scores);
+  const first = scorers.length ? scorers.reduce((a, b) => (a.answerSeq < b.answerSeq ? a : b)) : null;
+  const results = room.players.map((p) => {
+    let status = "none";
+    let points = 0;
+    const elapsedMs = p.answeredAt === null ? null : p.answeredAt - room.questionStartedAt;
+    if (p.choiceIndex !== null) {
+      status = p.choiceIndex === q.correctIndex ? "right" : "wrong";
+      if (scores(p)) {
+        const base = mode === "right" ? q.rightBase : q.base[p.choiceIndex];
+        points = roundTo(base * speedFactor(elapsedMs, room.timerSeconds), SCORING.roundTo);
+        if (p === first) points += mode === "right" ? SCORING.firstRightBonus : SCORING.firstWrongBonus;
+      }
+    }
+    p.lastPoints = points;
+    p.score += points;
+    return {
+      playerId: p.id,
+      name: p.name,
+      choiceIndex: p.choiceIndex,
+      status,
+      points,
+      elapsedMs,
+      first: p === first,
+      firstWrong: p === first && mode === "wrong",
+    };
+  });
+  room.lastResult = { qIndex: room.qIndex, mode, correctIndex: q.correctIndex, results };
+  room.phase = "reveal";
+  room.revealStartedAt = now;
+  return {};
+}
+
+export function standings(room) {
+  const sorted = room.players.slice().sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  let rank = 0;
+  let prev = null;
+  return sorted.map((p, i) => {
+    if (p.score !== prev) rank = i + 1;
+    prev = p.score;
+    return { playerId: p.id, name: p.name, score: p.score, rank, connected: p.connected };
+  });
+}
+
+function openQuestion(room, now) {
+  resetAnswers(room);
+  room.phase = "question";
+  room.questionStartedAt = now;
+}
+
+// reveal -> next question (or the "rules flip" card, or the end); flip -> the first flipped question.
+export function advanceQuestion(room, now) {
+  if (room.phase === "flip") {
+    openQuestion(room, now);
+    return {};
+  }
+  if (room.phase !== "reveal") return { error: "Nothing to advance" };
+  if (room.qIndex + 1 >= room.deck.length) {
+    const top = standings(room);
+    room.winnerIds = top.filter((s) => s.rank === 1).map((s) => s.playerId);
+    room.phase = "over";
+    return {};
+  }
+  room.qIndex += 1;
+  if (room.qIndex === flipIndex(room.deck.length)) {
+    room.phase = "flip";
+    room.flipStartedAt = now;
+    return {};
+  }
+  openQuestion(room, now);
+  return {};
+}
+
+// Drives the clock. Returns true when the phase changed (caller should push state).
+export function tickRoom(room, now) {
+  if (room.phase === "question") {
+    if (now >= deadlineOf(room) || allAnswered(room)) {
+      resolveQuestion(room, now);
+      return true;
+    }
+  } else if (room.phase === "flip") {
+    // The host decides when to continue (skip / replay the video), unless the game runs on auto pace.
+    if (room.revealAdvanceSeconds > 0 && now - room.flipStartedAt >= FLIP_AUTO_MS) {
+      advanceQuestion(room, now);
+      return true;
+    }
+  } else if (room.phase === "reveal" && room.revealAdvanceSeconds > 0) {
+    if (now - room.revealStartedAt >= room.revealAdvanceSeconds * 1000) {
+      advanceQuestion(room, now);
+      return true;
+    }
+  }
+  return false;
+}
+
+export function playAgain(room) {
+  if (room.phase !== "over") return { error: "The game is not over" };
+  room.players = room.players.filter((p) => p.connected);
+  for (const p of room.players) p.score = 0;
+  resetAnswers(room);
+  room.deck = [];
+  room.qIndex = 0;
+  room.questionStartedAt = null;
+  room.revealStartedAt = null;
+  room.lastResult = null;
+  room.winnerIds = null;
+  room.phase = "lobby";
+  return {};
+}
+
+// ---------- Redacted snapshot ----------
+
+// What a device is allowed to see. viewerId = a player's id for their own
+// phone, or null for the shared screen. The right answer, the per-choice
+// points and everyone else's pick are only included once the round has been
+// revealed: nothing secret ever leaves the host before that.
+export function toPublicState(room, viewerId, now) {
+  const revealed = room.phase === "reveal" || room.phase === "over";
+  const q = currentQuestion(room);
+  const state = {
+    code: room.code,
+    phase: room.phase,
+    hostNow: now,
+    settings: currentSettings(room),
+    players: room.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      score: p.score,
+      connected: p.connected,
+      answered: p.choiceIndex !== null,
+      you: p.id === viewerId,
+    })),
+    qIndex: room.qIndex,
+    total: room.deck.length,
+    mode: room.phase === "lobby" || room.phase === "over" ? null : modeOf(room),
+    flipAt: flipIndex(room.deck.length),
+    question: null,
+    deadline: null,
+    myChoice: null,
+    result: null,
+    standings: null,
+    winnerIds: null,
+  };
+  if (q && room.phase !== "lobby" && room.phase !== "flip") {
+    state.question = { type: q.type, c: q.c, q: q.q, choices: q.choices };
+    if (room.phase === "question") state.deadline = deadlineOf(room);
+    const me = viewerId ? getPlayer(room, viewerId) : null;
+    if (me) state.myChoice = me.choiceIndex;
+    if (revealed && room.lastResult) {
+      state.question.correctIndex = room.lastResult.correctIndex;
+      state.question.base = q.base;
+      state.question.rightBase = q.rightBase;
+      state.result = room.lastResult;
+    }
+  }
+  if (revealed || room.phase === "flip") state.standings = standings(room);
+  if (room.phase === "over") state.winnerIds = room.winnerIds;
+  return state;
+}

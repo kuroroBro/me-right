@@ -1,0 +1,650 @@
+// UI and glue for Me Right. Rules live in game.js, the transport in room.js.
+//
+// Host = the shared screen. It owns the game state, runs the clock, and pushes
+// a per-viewer redacted snapshot (game.toPublicState) to every phone. It
+// renders from the same snapshot with viewerId = null, so the screen can never
+// show something a phone could not. Phones send join / answer / rename.
+
+import * as G from "./game.js";
+import { POOL } from "./questions.js";
+import { hostRoom, joinRoom, normalizeCode } from "./room.js";
+import * as store from "./storage.js";
+
+const $ = (id) => document.getElementById(id);
+const LETTERS = ["A", "B", "C", "D"];
+const SCREENS = ["home", "lobby", "play", "over"];
+
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+let mode = null; // "host" | "player"
+let room = null; // host only: authoritative game state
+let net = null; // host only: { code, broadcast, broadcastEach, close }
+let client = null; // phone only: { id, send, close }
+let clockTimer = null;
+let wakeLock = null;
+
+let lastState = null; // newest snapshot rendered
+let clockOffset = 0; // host clock minus this device's clock (phones)
+let pendingChoice = null; // phone: choice tapped but not yet echoed back
+let builtKey = null; // which screen layout is currently built, to update in place
+let lobbyKey = null;
+
+// ---------- Small helpers ----------
+
+function show(name) {
+  for (const s of SCREENS) $(`screen-${s}`).classList.toggle("hidden", s !== name);
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), 3500);
+}
+
+function setHomeError(msg) {
+  $("home-error").textContent = msg || "";
+}
+
+async function keepAwake() {
+  try {
+    wakeLock = await navigator.wakeLock?.request("screen");
+  } catch {
+    /* not supported or denied: the game still works */
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && mode) keepAwake();
+});
+
+const pts = (n) => (n > 0 ? `+${n}` : "0");
+const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
+
+function chips(players, { marks = false } = {}) {
+  return players
+    .map((p) => {
+      const cls = ["chip", p.you ? "you" : "", p.connected ? "" : "off", marks && p.answered ? "done" : ""].join(" ");
+      return `<span class="${cls}">${marks && p.answered ? "✓ " : ""}${esc(p.name)}${p.you ? " (you)" : ""}</span>`;
+    })
+    .join("");
+}
+
+// ---------- Host ----------
+
+async function startHost() {
+  setHomeError("");
+  $("host-btn").disabled = true;
+  room = G.createRoom("----", store.loadSettings());
+  try {
+    net = await hostRoom({
+      onMessage: onHostMessage,
+      onPeerClose: (id) => {
+        G.removePlayer(room, id);
+        pushState();
+      },
+      onError: (m) => toast(m),
+    });
+  } catch (err) {
+    room = null;
+    $("host-btn").disabled = false;
+    setHomeError(err.message);
+    return;
+  }
+  room.code = net.code;
+  mode = "host";
+  document.body.classList.add("is-host");
+  keepAwake();
+  clockTimer = setInterval(() => {
+    if (G.tickRoom(room, Date.now())) pushState();
+  }, 250);
+  pushState();
+}
+
+function pushState() {
+  if (!room || !net) return;
+  const now = Date.now();
+  net.broadcastEach("state", (id) => G.toPublicState(room, id, now));
+  render(G.toPublicState(room, null, now));
+}
+
+function onHostMessage(playerId, event, payload) {
+  const now = Date.now();
+  payload = payload && typeof payload === "object" ? payload : {};
+  switch (event) {
+    case "join": {
+      const token = typeof payload.resumeToken === "string" ? payload.resumeToken.slice(0, 64) : null;
+      let r = token ? G.rejoinPlayer(room, playerId, token) : { error: "no token" };
+      if (r.error) r = G.addPlayer(room, playerId, payload.name, token);
+      if (r.error) return { error: r.error };
+      pushState();
+      return { ok: true, name: r.player.name };
+    }
+    case "answer": {
+      const r = G.submitAnswer(room, playerId, payload.choiceIndex, now);
+      if (r.error) return r;
+      G.tickRoom(room, now); // resolves the round early if everyone has answered
+      pushState();
+      return { ok: true };
+    }
+    case "rename": {
+      const r = G.renamePlayer(room, playerId, payload.name);
+      if (r.error) return r;
+      pushState();
+      return { ok: true };
+    }
+    default:
+      return { error: "Unknown request" };
+  }
+}
+
+function hostAction(act) {
+  const now = Date.now();
+  let r = {};
+  if (act === "start") r = G.startGame(room, POOL, now);
+  else if (act === "next") r = G.advanceQuestion(room, now);
+  else if (act === "replay") return flipVideo((v) => { v.currentTime = 0; $("screen-play").classList.remove("flip-ended"); v.play().catch(() => {}); });
+  else if (act === "sound") return flipVideo((v) => { v.muted = !v.muted; if (!v.muted) v.volume = 1; syncSoundButton(v); });
+  else if (act === "again") r = G.playAgain(room);
+  else if (act === "close") {
+    closeHost();
+    return;
+  } else if (act === "copy") {
+    navigator.clipboard?.writeText(joinLink(room.code)).then(() => toast("Join link copied"), () => toast(joinLink(room.code)));
+    return;
+  }
+  if (r.error) toast(r.error);
+  pushState();
+}
+
+function closeHost() {
+  try {
+    net?.broadcast("roomClosed", {});
+    net?.close();
+  } catch {
+    /* already closed */
+  }
+  clearInterval(clockTimer);
+  location.href = location.pathname;
+}
+
+function joinLink(code) {
+  return `${location.origin}${location.pathname.replace(/index\.html$/, "")}?join=${code}`;
+}
+
+// ---------- Phone ----------
+
+async function joinGame(rawCode, name, tokenIn) {
+  const code = normalizeCode(rawCode);
+  if (code.length !== 4) return { error: "Enter the 4-letter room code." };
+  const trimmed = name.trim();
+  if (!trimmed) return { error: "Enter your name first." };
+  const saved = store.loadSession();
+  const token = tokenIn || (saved && saved.code === code ? saved.token : store.newResumeToken());
+  try {
+    client = await joinRoom(code, { onPush, onClose });
+  } catch (err) {
+    client = null;
+    return { error: err.message };
+  }
+  mode = "player"; // set before join: the host pushes state before the ack arrives
+  let res;
+  try {
+    res = await client.send("join", { name: trimmed, resumeToken: token });
+  } catch (err) {
+    res = { error: err.message };
+  }
+  if (!res || res.error) {
+    client.close();
+    client = null;
+    mode = null;
+    return { error: (res && res.error) || "Could not join." };
+  }
+  store.saveName(res.name);
+  store.saveSession({ code, token, name: res.name });
+  document.body.classList.remove("is-host");
+  keepAwake();
+  return {};
+}
+
+function onPush(event, payload) {
+  if (event === "state") {
+    clockOffset = payload.hostNow - Date.now();
+    render(payload);
+  } else if (event === "roomClosed") {
+    leaveRoom("The host closed the room.");
+  }
+}
+
+function onClose(message) {
+  if (mode !== "player") return;
+  $("overlay-msg").textContent = `${message} Your seat is saved. Reconnect to keep playing.`;
+  $("overlay").classList.remove("hidden");
+}
+
+function leaveRoom(message) {
+  try {
+    client?.close();
+  } catch {
+    /* already closed */
+  }
+  client = null;
+  mode = null;
+  store.clearSession();
+  $("overlay").classList.add("hidden");
+  builtKey = lobbyKey = null;
+  show("home");
+  if (message) setHomeError(message);
+  showRejoin();
+}
+
+async function reconnect() {
+  const s = store.loadSession();
+  if (!s) return leaveRoom("That seat has expired. Join again with the code.");
+  $("overlay-retry").disabled = true;
+  const r = await joinGame(s.code, s.name, s.token);
+  $("overlay-retry").disabled = false;
+  if (r.error) {
+    $("overlay-msg").textContent = `${r.error} Try again, or leave.`;
+    return;
+  }
+  $("overlay").classList.add("hidden");
+}
+
+async function pickChoice(i) {
+  if (mode !== "player" || !lastState || lastState.phase !== "question") return;
+  if (pendingChoice !== null || lastState.myChoice !== null) return;
+  pendingChoice = i;
+  navigator.vibrate?.(30);
+  updateQuestion(lastState);
+  try {
+    const r = await client.send("answer", { choiceIndex: i });
+    if (r && r.error) throw new Error(r.error);
+  } catch (err) {
+    pendingChoice = null;
+    toast(err.message);
+    updateQuestion(lastState);
+  }
+}
+
+// ---------- Rendering ----------
+
+function render(st) {
+  lastState = st;
+  document.title = `Me Right${st.code ? ` · ${st.code}` : ""}`;
+  if (st.phase === "lobby") renderLobby(st);
+  else if (st.phase === "over") renderOver(st);
+  else renderPlay(st);
+}
+
+function renderLobby(st) {
+  show("lobby");
+  builtKey = null;
+  const host = mode === "host";
+  const key = `${mode}:${st.code}`;
+  const el = $("screen-lobby");
+  const live = st.players.filter((p) => p.connected);
+  if (lobbyKey !== key) {
+    lobbyKey = key;
+    const s = st.settings;
+    const opt = (vals, cur, label) => vals.map((v) => `<option value="${v}"${v === cur ? " selected" : ""}>${label(v)}</option>`).join("");
+    el.innerHTML = host
+      ? `<h1 class="title" style="font-size:clamp(2rem,6vw,3.4rem)">Me <span>Right</span></h1>
+         <div class="room-code-box">
+           <span>On your phone, go to</span>
+           <div class="room-link"><strong style="font-size:1.1rem;letter-spacing:0;padding:0;color:var(--text)">${esc(location.host + location.pathname.replace(/index\.html$/, ""))}</strong></div>
+           <span>and enter the code</span>
+           <strong id="lobby-code">${esc(st.code)}</strong>
+           <button class="btn btn-small" data-act="copy">Copy join link</button>
+         </div>
+         <div id="lobby-roster" class="roster"></div>
+         <p id="lobby-hint" class="muted" style="text-align:center"></p>
+         <div class="panel">
+           <h2>Game settings</h2>
+           <div class="settings">
+             <div><label for="set-count">Questions</label><select id="set-count" data-set="questionCount">${opt([6, 10, 16, 20], s.questionCount, (v) => `${v} (rules flip after ${v / 2})`)}</select></div>
+             <div><label for="set-timer">Seconds per question</label><select id="set-timer" data-set="timerSeconds">${opt([10, 15, 20, 30], s.timerSeconds, (v) => v)}</select></div>
+             <div><label for="set-mix">Question types</label><select id="set-mix" data-set="mix">${opt(["mixed", "binary", "number"], s.mix, (v) => ({ mixed: "Words and numbers", binary: "Words only (2 choices)", number: "Numbers only (4 choices)" })[v])}</select></div>
+             <div><label for="set-reveal">After each answer</label><select id="set-reveal" data-set="revealAdvanceSeconds">${opt([0, 5, 8], s.revealAdvanceSeconds, (v) => (v === 0 ? "Host taps Next" : `Auto after ${v}s`))}</select></div>
+           </div>
+         </div>
+         <div class="lobby-actions">
+           <button id="start-btn" class="btn btn-gold btn-big" data-act="start">Start game</button>
+           <button class="btn" data-act="close">Close room</button>
+         </div>`
+      : `<h1 class="title" style="font-size:clamp(2rem,8vw,3rem)">Me <span>Right</span></h1>
+         <div class="room-code-box">
+           <span>Room</span><strong id="lobby-code">${esc(st.code)}</strong>
+         </div>
+         <p style="text-align:center">You're in as <strong id="my-name"></strong></p>
+         <div id="lobby-roster" class="roster"></div>
+         <p class="muted" style="text-align:center">Waiting for the host to start. First half: be <strong>wrong</strong>. Halfway, the rules flip.</p>
+         <div class="panel">
+           <label for="rename-input">Change your name</label>
+           <div class="rename-row"><input id="rename-input" maxlength="20" autocomplete="off" /><button class="btn btn-small" id="rename-btn">Save</button></div>
+         </div>
+         <div class="lobby-actions"><button class="btn" id="leave-btn">Leave room</button></div>`;
+  }
+  $("lobby-roster").innerHTML = chips(st.players);
+  if (host) {
+    $("start-btn").disabled = live.length < G.MIN_PLAYERS;
+    $("lobby-hint").textContent = live.length ? `${live.length} player${live.length === 1 ? "" : "s"} joined` : "Waiting for players to join…";
+    for (const sel of el.querySelectorAll("select[data-set]")) {
+      if (document.activeElement !== sel) sel.value = String(st.settings[sel.dataset.set]);
+    }
+  } else {
+    const me = st.players.find((p) => p.you);
+    if (me) {
+      $("my-name").textContent = me.name;
+      const ri = $("rename-input");
+      if (document.activeElement !== ri && ri.dataset.init !== me.name) {
+        ri.value = me.name;
+        ri.dataset.init = me.name;
+      }
+    }
+  }
+}
+
+function renderPlay(st) {
+  show("play");
+  lobbyKey = null;
+  const key = `${mode}:${st.phase}:${st.qIndex}`;
+  const builtNow = builtKey !== key;
+  if (builtNow) {
+    builtKey = key;
+    pendingChoice = null;
+    $("screen-play").classList.remove("flip-ended", "flip-novideo");
+    $("screen-play").innerHTML = st.phase === "flip" ? buildFlip(st) : st.phase === "question" ? buildQuestion(st) : buildReveal(st);
+  }
+  if (st.phase === "question") updateQuestion(st);
+  if (st.phase === "flip" && mode === "host" && builtNow) setupFlipVideo();
+}
+
+// ---------- Rules-flip video (host screen only) ----------
+
+function flipVideo(fn) {
+  const v = $("flip-video");
+  if (v) fn(v);
+}
+function syncSoundButton(v) {
+  const b = document.querySelector("[data-act='sound']");
+  if (b) b.textContent = v.muted ? "Sound off · turn on" : "Sound on";
+}
+function setupFlipVideo() {
+  const v = $("flip-video");
+  if (!v) return;
+  const screen = $("screen-play");
+  v.addEventListener("ended", () => screen.classList.add("flip-ended"));
+  v.addEventListener("error", () => screen.classList.add("flip-ended", "flip-novideo"));
+  // Browsers may refuse sound until the page has had a tap; fall back to muted playback.
+  v.play().catch(() => {
+    v.muted = true;
+    syncSoundButton(v);
+    v.play().catch(() => {});
+  });
+  syncSoundButton(v);
+}
+
+function head(st) {
+  const badge = st.mode === "right" ? `<span class="mode right">Be RIGHT</span>` : `<span class="mode wrong">Be WRONG</span>`;
+  return `<div class="play-head"><span class="qcount">Question ${st.qIndex + 1} of ${st.total}</span>${badge}<span class="cat">${esc(st.question.c)}</span></div>`;
+}
+
+// Halfway: the rules flip. The host screen plays the explainer video (skip / replay / sound);
+// phones show the short text card.
+function buildFlip(st) {
+  const host = mode === "host";
+  const rows = st.standings
+    .map((s) => `<div class="row"><span class="rk">${s.rank}</span><span class="nm">${esc(s.name)}</span><span></span><span class="tot">${s.score}</span></div>`)
+    .join("");
+  const text = `<p class="flip-kicker">Halfway there</p>
+      <h2 class="flip-title">RULES FLIP!</h2>
+      <p class="flip-text">From now on you score by being <strong>RIGHT</strong>.<br>Wrong answers score nothing.</p>`;
+  if (!host) {
+    return `<div class="flip">${text}<div class="standings">${rows}</div><p class="status">Watch the big screen…</p></div>`;
+  }
+  const auto = st.settings.revealAdvanceSeconds > 0;
+  return `<div class="flip flip-host">
+      <div class="flip-video"><video id="flip-video" src="video/flip.mp4" playsinline preload="auto"></video></div>
+      <div class="flip-side">
+        ${text}
+        <div class="standings">${rows}</div>
+        <div class="flip-controls">
+          <button class="btn btn-gold btn-big" data-act="next"><span class="when-playing">Skip rules &amp; start</span><span class="when-ended">Start round</span></button>
+          <button class="btn" data-act="replay">Replay rules</button>
+          <button class="btn btn-small" data-act="sound">Sound on</button>
+        </div>
+        <p class="muted flip-note">${auto ? "Auto pace: the round starts by itself shortly after the video." : "Start the round when everyone is ready."}</p>
+      </div>
+    </div>`;
+}
+
+function buildQuestion(st) {
+  const q = st.question;
+  const four = q.choices.length === 4;
+  const host = mode === "host";
+  const hint =
+    st.mode === "right"
+      ? four
+        ? "Pick the RIGHT number. Fast!"
+        : "Pick the RIGHT answer. Fast!"
+      : four
+        ? "Number question: pick a WRONG number. The farther from the truth, the more it pays."
+        : "Pick the WRONG answer. Fast!";
+  const choices = q.choices
+    .map((c, i) =>
+      host
+        ? `<div class="choice"><span class="letter">${LETTERS[i]}</span><span class="txt">${esc(c)}</span></div>`
+        : `<button class="choice" data-choice="${i}"><span class="letter">${LETTERS[i]}</span><span class="txt">${esc(c)}</span></button>`
+    )
+    .join("");
+  return `${head(st)}
+    <div class="timer" id="timer"><i id="timer-bar"></i></div><div class="secs" id="secs"></div>
+    <p class="rule-hint">${hint}</p>
+    <h2 class="question">${esc(q.q)}</h2>
+    <div class="choices ${four ? "four" : "two"}" id="choices">${choices}</div>
+    ${host ? `<div id="answered" class="roster"></div>` : `<p class="status" id="status"></p>`}`;
+}
+
+// Updates only what changes while a question is open, so a phone's tap is never
+// swallowed by a re-render.
+function updateQuestion(st) {
+  if (mode === "host") {
+    $("answered").innerHTML = chips(st.players.filter((p) => p.connected), { marks: true });
+    return;
+  }
+  const mine = st.myChoice !== null ? st.myChoice : pendingChoice;
+  const choices = $("choices");
+  if (!choices) return;
+  choices.classList.toggle("locked", mine !== null);
+  choices.querySelectorAll(".choice").forEach((b) => {
+    const i = Number(b.dataset.choice);
+    b.classList.toggle("picked", mine === i);
+    b.disabled = mine !== null;
+  });
+  const waiting = st.players.filter((p) => p.connected && !p.answered).length;
+  const status = $("status");
+  status.className = `status${mine !== null ? " ok" : ""}`;
+  status.textContent = mine === null ? "" : waiting > 0 ? `Locked in. Waiting for ${waiting} more…` : "Locked in!";
+}
+
+function buildReveal(st) {
+  const q = st.question;
+  const res = st.result;
+  const four = q.choices.length === 4;
+  const host = mode === "host";
+  const choices = q.choices
+    .map((c, i) => {
+      const right = i === q.correctIndex;
+      const who = res.results.filter((r) => r.choiceIndex === i).map((r) => esc(r.name)).join(", ");
+      const tag = st.mode === "right" ? (right ? `Right · scores ${q.rightBase}` : "Wrong · scores 0") : right ? "Right · scores 0" : `Wrong · up to ${q.base[i]}`;
+      return `<div class="choice ${right ? "right" : "wrong"}">
+        <span class="letter">${LETTERS[i]}</span>
+        <span class="txt">${esc(c)}<span class="tag">${tag}</span>${who ? `<span class="who">${who}</span>` : ""}</span>
+      </div>`;
+    })
+    .join("");
+  const sorted = res.results.slice().sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
+  const total = Object.fromEntries(st.standings.map((s) => [s.playerId, s.score]));
+  const me = st.players.find((p) => p.you);
+  const rows = sorted
+    .map((r, i) => {
+      const note = r.status === "right" ? " (right)" : r.status === "none" ? " (no answer)" : "";
+      const flop = r.first ? (st.mode === "right" ? `<small>first to be right +${G.SCORING.firstRightBonus}</small>` : `<small>first to flop +${G.SCORING.firstWrongBonus}</small>`) : "";
+      return `<div class="row${me && me.id === r.playerId ? " you" : ""}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}${note}${flop}</span><span class="pts${r.points ? "" : " zero"}">${pts(r.points)}</span><span class="tot">${total[r.playerId] ?? 0}</span></div>`;
+    })
+    .join("");
+  let banner = "";
+  if (!host && me) {
+    const mineRes = res.results.find((r) => r.playerId === me.id);
+    if (mineRes && mineRes.points > 0) {
+      const label = st.mode === "right" ? "Right!" : "Wrong!";
+      const bonus = mineRes.first ? (st.mode === "right" ? `First to be right: +${G.SCORING.firstRightBonus} bonus · ` : `First to flop: +${G.SCORING.firstWrongBonus} bonus · `) : "";
+      banner = `<div class="banner win">${label} ${pts(mineRes.points)}<small>${bonus}locked in at ${seconds(mineRes.elapsedMs)}</small></div>`;
+    } else if (mineRes && mineRes.status === "right") {
+      banner = `<div class="banner">Oops, you got it right<small>0 points</small></div>`;
+    } else if (mineRes && mineRes.status === "wrong") {
+      banner = `<div class="banner">Oops, wrong<small>0 points</small></div>`;
+    } else {
+      banner = `<div class="banner">Too slow<small>0 points</small></div>`;
+    }
+  }
+  const last = st.qIndex + 1 >= st.total;
+  const next = host
+    ? st.settings.revealAdvanceSeconds > 0
+      ? `<p class="muted" style="text-align:center">Next question in ${st.settings.revealAdvanceSeconds}s…</p>`
+      : `<div class="next-row"><button class="btn btn-gold btn-big" data-act="next">${last ? "Final scores" : "Next question"}</button></div>`
+    : `<p class="status">${st.settings.revealAdvanceSeconds > 0 || host ? "" : "Waiting for the host…"}</p>`;
+  return `${head(st)}
+    ${banner}
+    <h2 class="question">${esc(q.q)}</h2>
+    <div class="play-grid">
+      <div class="choices ${four ? "four" : "two"}">${choices}</div>
+      <div><div class="results">${rows}</div></div>
+    </div>
+    ${next}`;
+}
+
+function renderOver(st) {
+  show("over");
+  lobbyKey = null;
+  const key = `${mode}:over`;
+  if (builtKey === key) return;
+  builtKey = key;
+  const host = mode === "host";
+  const winners = st.players.filter((p) => st.winnerIds.includes(p.id));
+  const top = st.standings[0] ? st.standings[0].score : 0;
+  const title =
+    top === 0
+      ? `Nobody scored.<br><span>Tough crowd.</span>`
+      : `🏆 <span>${winners.map((w) => esc(w.name)).join(" &amp; ")}</span><br>${winners.length > 1 ? "win" : "wins"}`;
+  const me = st.players.find((p) => p.you);
+  const rows = st.standings
+    .map(
+      (s) =>
+        `<div class="row${me && me.id === s.playerId ? " you" : ""}"><span class="rk">${s.rank}</span><span class="nm">${esc(s.name)}</span><span></span><span class="tot">${s.score}</span></div>`
+    )
+    .join("");
+  $("screen-over").innerHTML = `<h2 class="winner">${title}</h2>
+    <div class="standings">${rows}</div>
+    ${
+      host
+        ? `<div class="next-row"><button class="btn btn-gold btn-big" data-act="again">Play again</button><button class="btn" data-act="close">Close room</button></div>`
+        : `<p class="status">Waiting for the host…</p><div class="lobby-actions"><button class="btn" id="leave-btn">Leave room</button></div>`
+    }`;
+}
+
+// ---------- Timer bar (every frame, off the host clock) ----------
+
+function frame() {
+  const st = lastState;
+  const bar = $("timer-bar");
+  if (st && st.phase === "question" && st.deadline && bar) {
+    const now = Date.now() + (mode === "host" ? 0 : clockOffset);
+    const total = st.settings.timerSeconds * 1000;
+    const left = Math.max(0, st.deadline - now);
+    bar.style.transform = `scaleX(${Math.min(1, left / total)})`;
+    $("timer").classList.toggle("low", left < 5000);
+    $("secs").textContent = `${Math.ceil(left / 1000)}s`;
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- Wiring ----------
+
+function showRejoin() {
+  const old = $("rejoin-panel");
+  if (old) old.remove();
+  const s = store.loadSession();
+  if (!s) return;
+  const panel = document.createElement("div");
+  panel.className = "panel";
+  panel.id = "rejoin-panel";
+  panel.innerHTML = `<h2>Welcome back</h2><p class="muted">Rejoin room <strong>${esc(s.code)}</strong> as <strong>${esc(s.name)}</strong>?</p><button class="btn btn-primary" id="rejoin-btn">Rejoin</button>`;
+  $("screen-home").insertBefore(panel, $("screen-home").querySelector(".panel"));
+  $("rejoin-btn").addEventListener("click", async () => {
+    $("rejoin-btn").disabled = true;
+    const r = await joinGame(s.code, s.name, s.token);
+    if (r.error) {
+      setHomeError(r.error);
+      $("rejoin-btn").disabled = false;
+    }
+  });
+}
+
+document.addEventListener("click", (e) => {
+  const act = e.target.closest("[data-act]");
+  if (act && mode === "host") return hostAction(act.dataset.act);
+  const choice = e.target.closest("[data-choice]");
+  if (choice) return pickChoice(Number(choice.dataset.choice));
+  if (e.target.closest("#leave-btn")) return leaveRoom();
+  if (e.target.closest("#rename-btn") && client) {
+    client.send("rename", { name: $("rename-input").value }).then((r) => r && r.error && toast(r.error), (err) => toast(err.message));
+  }
+});
+
+document.addEventListener("change", (e) => {
+  const sel = e.target.closest("select[data-set]");
+  if (!sel || mode !== "host") return;
+  const v = sel.dataset.set === "mix" ? sel.value : Number(sel.value);
+  const r = G.setSettings(room, { [sel.dataset.set]: v });
+  if (r.error) toast(r.error);
+  else store.saveSettings(G.currentSettings(room));
+  pushState();
+});
+
+async function doJoin() {
+  setHomeError("");
+  $("join-btn").disabled = true;
+  const r = await joinGame($("code-input").value, $("name-input").value);
+  $("join-btn").disabled = false;
+  if (r.error) setHomeError(r.error);
+}
+
+$("host-btn").addEventListener("click", startHost);
+$("join-btn").addEventListener("click", doJoin);
+$("code-input").addEventListener("keydown", (e) => e.key === "Enter" && doJoin());
+$("name-input").addEventListener("keydown", (e) => e.key === "Enter" && doJoin());
+$("overlay-retry").addEventListener("click", reconnect);
+$("overlay-home").addEventListener("click", () => leaveRoom());
+window.addEventListener("pagehide", () => {
+  if (mode === "host") {
+    try {
+      net?.broadcast("roomClosed", {});
+    } catch {
+      /* page is going away */
+    }
+  }
+});
+
+$("name-input").value = store.loadName();
+const joinParam = new URLSearchParams(location.search).get("join");
+if (joinParam) {
+  $("code-input").value = normalizeCode(joinParam).slice(0, 4);
+  if (!$("name-input").value) $("name-input").focus();
+}
+showRejoin();
+show("home");
+requestAnimationFrame(frame);

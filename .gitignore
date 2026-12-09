@@ -1,0 +1,5 @@
+node_modules
+.DS_Store
+# draft rules videos stay local; the game only needs flip.mp4
+video/*.mp4
+!video/flip.mp4
