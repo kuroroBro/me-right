@@ -170,8 +170,8 @@ body.is-host .flip-text { font-size: 2rem; }
 @keyframes flip-pop { from { transform: scale(1.6) rotate(-4deg); opacity: 0; } to { transform: scale(1) rotate(0); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .flip-title { animation: none; } }
 
-body.is-host .flip-host { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 32px; align-items: center; text-align: left; }
-.flip-video { height: min(78vh, 900px); aspect-ratio: 9 / 16; background: #000; border-radius: var(--radius); overflow: hidden; border: 2px solid var(--line); }
+body.is-host .flip-host { display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+.flip-video { width: min(100%, calc(68vh * 16 / 9)); aspect-ratio: 16 / 9; background: #000; border-radius: var(--radius); overflow: hidden; border: 2px solid var(--line); }
 .flip-video video { width: 100%; height: 100%; display: block; object-fit: contain; }
 .flip-host .flip-title { font-size: clamp(3rem, 6vw, 5.5rem); }
 .flip-host .flip-text { font-size: clamp(1.2rem, 2.2vw, 2rem); }
@@ -181,8 +181,8 @@ body.is-host .flip-host { display: grid; grid-template-columns: auto minmax(0, 1
 .flip-ended .when-ended { display: inline; }
 .flip-ended .when-playing { display: none; }
 .flip-novideo .flip-video { display: none; }
-.flip-novideo .flip-host { grid-template-columns: 1fr; text-align: center; }
-@media (max-width: 800px) { body.is-host .flip-host { grid-template-columns: 1fr; } .flip-video { height: 60vh; margin: 0 auto; } }
+.flip-novideo .flip-host { text-align: center; }
+@media (max-width: 800px) { .flip-video { width: 100%; } }
 
 /* Browsers can block sound on autoplay: the video starts muted and this button asks for one tap. */
 .flip-video { position: relative; }
@@ -191,11 +191,11 @@ body.is-host .flip-host { display: grid; grid-template-columns: auto minmax(0, 1
 
 /* Winner celebration (host screen): the clip leaves a plaque at ~77-87% height for the name. */
 .flip-video { container-type: inline-size; }
-.win-name { position: absolute; left: 0; right: 0; top: 77.6%; height: 9.9%; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 10%; font-weight: 900; font-size: 11cqw; line-height: 1; color: #1b1030; transform: rotate(-2deg) scale(.6); opacity: 0; transition: opacity .25s, transform .3s cubic-bezier(.2,1.4,.4,1); pointer-events: none; }
-.win-name.small { font-size: 7cqw; }
-.win-name.on { opacity: 1; transform: rotate(-2deg) scale(1); }
-.win-host .winner { text-align: left; }
-.win-host .next-row { justify-content: flex-start; }
+.win-name { position: absolute; left: 0; right: 0; top: 82.4%; height: 13.9%; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 22%; font-weight: 900; font-size: 5.4cqw; line-height: 1; color: #1b1030; transform: rotate(-1.5deg) scale(.6); opacity: 0; transition: opacity .25s, transform .3s cubic-bezier(.2,1.4,.4,1); pointer-events: none; }
+.win-name.small { font-size: 3.4cqw; }
+.win-name.on { opacity: 1; transform: rotate(-1.5deg) scale(1); }
+.win-host .winner { text-align: center; font-size: clamp(1.6rem, 3.2vw, 2.6rem); }
+.win-host .next-row { justify-content: center; }
 /* credit line on every screen */
 .credit { margin-top: 18px; text-align: center; font-size: .8rem; color: var(--muted, #a99bc8); }
 .credit a { color: inherit; font-weight: 800; }
@@ -216,3 +216,10 @@ body.is-host .flip-host { display: grid; grid-template-columns: auto minmax(0, 1
 .audio-toggle { display: none; position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); right: calc(12px + env(safe-area-inset-right, 0px)); z-index: 20; opacity: .75; }
 body.is-host .audio-toggle { display: inline-block; }
 .audio-toggle:hover { opacity: 1; }
+
+/* Landscape clips: the host side panel sits under the video, compact. */
+.flip-host .flip-side { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.flip-host .flip-kicker, .flip-host .flip-text { display: none; }
+.flip-host .flip-title { font-size: clamp(1.6rem, 3vw, 2.4rem); margin: 0; }
+.flip-host .standings { width: min(100%, 720px); }
+.flip-host .flip-controls { justify-content: center; }
