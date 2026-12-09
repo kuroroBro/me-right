@@ -145,7 +145,7 @@ function hostAction(act) {
   let r = {};
   if (act === "start") r = G.startGame(room, POOL, now);
   else if (act === "next") r = G.advanceQuestion(room, now);
-  else if (act === "replay") return flipVideo((v) => { v.currentTime = 0; $("screen-play").classList.remove("flip-ended"); v.play().catch(() => {}); });
+  else if (act === "replay") return flipVideo((v) => { v.currentTime = 0; videoScreen().classList.remove("flip-ended"); v.muted = false; v.volume = 1; syncSoundButton(v); v.play().catch(() => { v.muted = true; syncSoundButton(v); v.play().catch(() => {}); }); });
   else if (act === "sound") return flipVideo((v) => { v.muted = !v.muted; if (!v.muted) v.volume = 1; syncSoundButton(v); });
   else if (act === "again") r = G.playAgain(room);
   else if (act === "close") {
@@ -297,6 +297,7 @@ async function pickChoice(i) {
 function render(st) {
   lastState = st;
   document.title = `Me Right${st.code ? ` · ${st.code}` : ""}`;
+  if (st.phase !== "over") clearPodium();
   if (st.phase === "lobby") renderLobby(st);
   else if (st.phase === "over") renderOver(st);
   else renderPlay(st);
@@ -378,7 +379,7 @@ function renderPlay(st) {
   if (builtNow) {
     builtKey = key;
     pendingChoice = null;
-    $("screen-play").classList.remove("flip-ended", "flip-novideo");
+    $("screen-play").classList.remove("flip-ended", "flip-novideo", "flip-muted");
     $("screen-play").innerHTML = st.phase === "intro" ? buildIntro(st) : st.phase === "flip" ? buildFlip(st) : st.phase === "question" ? buildQuestion(st) : buildReveal(st);
   }
   if (st.phase === "question") updateQuestion(st);
@@ -387,18 +388,23 @@ function renderPlay(st) {
 
 // ---------- Rules-flip video (host screen only) ----------
 
+const videoScreen = () => ($("flip-video") && $("flip-video").closest(".screen")) || $("screen-play");
+
 function flipVideo(fn) {
   const v = $("flip-video");
   if (v) fn(v);
 }
 function syncSoundButton(v) {
-  const b = document.querySelector("[data-act='sound']");
+  const b = document.querySelector(".flip-controls [data-act='sound']");
   if (b) b.textContent = v.muted ? "Sound off · turn on" : "Sound on";
+  videoScreen().classList.toggle("flip-muted", v.muted); // shows the big "Tap for sound" button over the video
 }
 function setupFlipVideo() {
   const v = $("flip-video");
   if (!v) return;
-  const screen = $("screen-play");
+  const screen = videoScreen();
+  const nameEl = document.querySelector(".win-name"); // winner video: the name appears with the reveal
+  if (nameEl) v.addEventListener("timeupdate", () => nameEl.classList.toggle("on", v.currentTime >= 3.2));
   v.addEventListener("ended", () => screen.classList.add("flip-ended"));
   v.addEventListener("error", () => screen.classList.add("flip-ended", "flip-novideo"));
   // Browsers may refuse sound until the page has had a tap; fall back to muted playback.
@@ -430,7 +436,7 @@ function buildFlip(st) {
   }
   const auto = st.settings.revealAdvanceSeconds > 0;
   return `<div class="flip flip-host">
-      <div class="flip-video"><video id="flip-video" src="video/flip.mp4" playsinline preload="auto"></video></div>
+      <div class="flip-video"><video id="flip-video" src="video/flip.mp4" playsinline preload="auto"></video><button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
       <div class="flip-side">
         ${text}
         <div class="standings">${rows}</div>
@@ -454,7 +460,7 @@ function buildIntro(st) {
   }
   const auto = st.settings.revealAdvanceSeconds > 0;
   return `<div class="flip flip-host">
-      <div class="flip-video"><video id="flip-video" src="video/intro.mp4" playsinline preload="auto"></video></div>
+      <div class="flip-video"><video id="flip-video" src="video/intro.mp4" playsinline preload="auto"></video><button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
       <div class="flip-side">
         ${text}
         <div class="flip-controls">
@@ -593,13 +599,74 @@ function renderOver(st) {
         `<div class="row${me && me.id === s.playerId ? " you" : ""}"><span class="rk">${s.rank}</span><span class="nm">${esc(s.name)}</span><span></span><span class="tot">${s.score}</span></div>`
     )
     .join("");
-  $("screen-over").innerHTML = `<h2 class="winner">${title}</h2>
-    <div class="standings">${rows}</div>
-    ${
-      host
-        ? `<div class="next-row"><button class="btn btn-gold btn-big" data-act="again">Play again</button><button class="btn" data-act="close">Close room</button></div>`
-        : `<p class="status">Waiting for the host…</p><div class="lobby-actions"><button class="btn" id="leave-btn">Leave room</button></div>`
-    }`;
+  const finish = () => {
+    const winnerNames = winners.map((w) => esc(w.name)).join(" &amp; ");
+    if (host) {
+      const small = winners.map((w) => w.name).join(" & ").length > 14 ? " small" : "";
+      $("screen-over").classList.remove("flip-ended", "flip-novideo", "flip-muted");
+      $("screen-over").innerHTML = `<div class="flip flip-host win-host">
+        <div class="flip-video"><video id="flip-video" src="video/win.mp4" playsinline preload="auto"></video>
+          ${top > 0 ? `<div class="win-name${small}">${winnerNames}</div>` : ""}
+          <button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
+        <div class="flip-side">
+          <h2 class="winner">${title}</h2>
+          <div class="standings">${rows}</div>
+          <div class="next-row"><button class="btn btn-gold btn-big" data-act="again">Play again</button><button class="btn" data-act="close">Close room</button></div>
+          <div class="flip-controls"><button class="btn btn-small" data-act="replay">Replay</button><button class="btn btn-small" data-act="sound">Sound on</button></div>
+        </div>
+      </div>`;
+      setupFlipVideo();
+      return;
+    }
+    $("screen-over").innerHTML = `<h2 class="winner">${title}</h2>
+      <div class="standings">${rows}</div>
+      <p class="status">Waiting for the host…</p><div class="lobby-actions"><button class="btn" id="leave-btn">Leave room</button></div>`;
+  };
+  const steps = top > 0 ? podiumSteps(st) : [];
+  if (!steps.length) return finish();
+  playPodium(steps, finish, host);
+}
+
+// ---------- Podium reveal: third place, then second, then the winner video ----------
+
+const PODIUM_STEP_MS = 4200;
+let podiumTimer = null;
+function clearPodium() {
+  clearTimeout(podiumTimer);
+  podiumTimer = null;
+}
+const ORD = { 2: "Second", 3: "Third" };
+function podiumSteps(st) {
+  const out = [];
+  for (const rank of [3, 2]) {
+    const group = st.standings.filter((s) => s.rank === rank);
+    if (group.length) out.push({ rank, names: group.map((g) => g.name).join(" & "), score: group[0].score });
+  }
+  return out;
+}
+function playPodium(steps, finish, host) {
+  clearPodium();
+  const el = $("screen-over");
+  let i = 0;
+  const showStep = () => {
+    if (i >= steps.length) {
+      clearPodium();
+      finish();
+      return;
+    }
+    const s = steps[i++];
+    el.innerHTML = `<div class="podium-step" data-rank="${s.rank}">
+        <p class="podium-kicker">And in ${ORD[s.rank].toLowerCase()} place…</p>
+        <div class="podium-card"><span class="podium-rank">${s.rank}</span><span class="podium-name">${esc(s.names)}</span><span class="podium-score">${s.score} pts</span></div>
+        <button class="btn btn-small podium-skip" id="podium-skip">${host ? "Skip reveal" : "Skip"}</button>
+      </div>`;
+    $("podium-skip").addEventListener("click", () => {
+      i = steps.length;
+      showStep();
+    });
+    podiumTimer = setTimeout(showStep, PODIUM_STEP_MS);
+  };
+  showStep();
 }
 
 // ---------- Timer bar (every frame, off the host clock) ----------

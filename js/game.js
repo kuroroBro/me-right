@@ -26,7 +26,7 @@ export const SCORING = {
   minSpeedFactor: 0.5, // speed factor at the buzzer; 1.0 for an instant answer
   roundTo: 5,
 };
-export const INTRO_AUTO_MS = 45000; // auto-pace mode only: how long the how-to-play video stays up (the video is ~38 s)
+export const INTRO_AUTO_MS = 50000; // auto-pace mode only: how long the how-to-play video stays up (the video is ~43 s)
 export const FLIP_AUTO_MS = 30000; // auto-pace mode only: how long the rules-flip video/card stays up (the video is ~21 s)
 export const DEFAULT_SETTINGS = {
   questionCount: 10,
