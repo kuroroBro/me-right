@@ -34,3 +34,5 @@
 
 ## Open backlog (intentionally deferred)
 - Sound effects, QR join code, host plays along, leaderboard (`setup-leaderboard`), category filter, portfolio card on gondoit.work.
+
+- [x] Intro phase: `startGame` -> `intro`, `advanceQuestion` opens question 1, `INTRO_AUTO_MS` (js/game.js); `buildIntro` + `video/intro.mp4` (js/main.js); tests for manual/auto pacing

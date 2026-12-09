@@ -26,6 +26,7 @@ export const SCORING = {
   minSpeedFactor: 0.5, // speed factor at the buzzer; 1.0 for an instant answer
   roundTo: 5,
 };
+export const INTRO_AUTO_MS = 45000; // auto-pace mode only: how long the how-to-play video stays up (the video is ~38 s)
 export const FLIP_AUTO_MS = 30000; // auto-pace mode only: how long the rules-flip video/card stays up (the video is ~21 s)
 export const DEFAULT_SETTINGS = {
   questionCount: 10,
@@ -116,13 +117,14 @@ export function createRoom(code, settings = {}) {
   const s = sanitizeSettings(settings);
   return {
     code,
-    phase: "lobby", // lobby | question | reveal | flip | over
+    phase: "lobby", // lobby | intro | question | reveal | flip | over
     players: [],
     deck: [],
     qIndex: 0,
     questionStartedAt: null,
     revealStartedAt: null,
     flipStartedAt: null,
+    introStartedAt: null,
     lastResult: null,
     winnerIds: null,
     answerSeq: 0,
@@ -249,8 +251,8 @@ export function startGame(room, pool, now, rng = Math.random) {
   room.answerSeq = 0;
   for (const p of room.players) p.score = 0;
   resetAnswers(room);
-  room.phase = "question";
-  room.questionStartedAt = now;
+  room.phase = "intro"; // the how-to-play video; the host starts question 1
+  room.introStartedAt = now;
   return {};
 }
 
@@ -340,7 +342,7 @@ function openQuestion(room, now) {
 
 // reveal -> next question (or the "rules flip" card, or the end); flip -> the first flipped question.
 export function advanceQuestion(room, now) {
-  if (room.phase === "flip") {
+  if (room.phase === "flip" || room.phase === "intro") {
     openQuestion(room, now);
     return {};
   }
@@ -366,6 +368,11 @@ export function tickRoom(room, now) {
   if (room.phase === "question") {
     if (now >= deadlineOf(room) || allAnswered(room)) {
       resolveQuestion(room, now);
+      return true;
+    }
+  } else if (room.phase === "intro") {
+    if (room.revealAdvanceSeconds > 0 && now - room.introStartedAt >= INTRO_AUTO_MS) {
+      advanceQuestion(room, now);
       return true;
     }
   } else if (room.phase === "flip") {
@@ -394,6 +401,7 @@ export function playAgain(room) {
   room.revealStartedAt = null;
   room.lastResult = null;
   room.winnerIds = null;
+  room.introStartedAt = null;
   room.phase = "lobby";
   return {};
 }
@@ -431,7 +439,7 @@ export function toPublicState(room, viewerId, now) {
     standings: null,
     winnerIds: null,
   };
-  if (q && room.phase !== "lobby" && room.phase !== "flip") {
+  if (q && room.phase !== "lobby" && room.phase !== "flip" && room.phase !== "intro") {
     state.question = { type: q.type, c: q.c, q: q.q, choices: q.choices };
     if (room.phase === "question") state.deadline = deadlineOf(room);
     const me = viewerId ? getPlayer(room, viewerId) : null;

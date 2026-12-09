@@ -25,6 +25,12 @@ function room(opts = {}) {
   return r;
 }
 const T0 = 1_000_000;
+// startGame opens the how-to-play video (phase "intro"); most tests want question 1 right away.
+function begin(r, pool, now, rng) {
+  const x = g.startGame(r, pool, now, rng);
+  if (!x.error) g.advanceQuestion(r, now);
+  return x;
+}
 
 test("binary question: one right, one wrong at the flat base", () => {
   const q = g.makeQuestion(B, noFlip);
@@ -65,7 +71,7 @@ test("speed factor: 1.0 instant, 0.5 at the buzzer, clamped", () => {
 
 test("only wrong answers score; right and no answer score 0", () => {
   const r = room({ timerSeconds: 20 });
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   g.submitAnswer(r, "p1", 1, T0); // wrong, instant
   g.submitAnswer(r, "p2", 0, T0 + 1000); // right
   // p3 never answers
@@ -82,7 +88,7 @@ test("only wrong answers score; right and no answer score 0", () => {
 
 test("faster wrong answer scores more, and only the first wrong gets the bonus", () => {
   const r = room({ timerSeconds: 20 });
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   g.submitAnswer(r, "p1", 1, T0 + 10000); // wrong at half time: 200 x 0.75 = 150
   g.submitAnswer(r, "p2", 1, T0 + 2000); // wrong early: 200 x 0.95 = 190, first wrong? no: p1 answered first
   // answerSeq decides "first", not elapsed time: p1 locked in first
@@ -96,7 +102,7 @@ test("faster wrong answer scores more, and only the first wrong gets the bonus",
 
 test("4-choice: the farthest wrong answer pays 3x the nearest", () => {
   const r = room({ timerSeconds: 10 });
-  g.startGame(r, [N], T0);
+  begin(r, [N], T0);
   const q = g.currentQuestion(r);
   const far = q.base.indexOf(300);
   const near = q.base.indexOf(100);
@@ -110,7 +116,7 @@ test("4-choice: the farthest wrong answer pays 3x the nearest", () => {
 
 test("points are rounded to the nearest 5", () => {
   const r = room({ timerSeconds: 15 });
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   g.submitAnswer(r, "p1", 1, T0 + 1234);
   g.resolveQuestion(r, T0 + 2000);
   assert.equal(r.lastResult.results[0].points % 5, 0);
@@ -118,7 +124,7 @@ test("points are rounded to the nearest 5", () => {
 
 test("answers lock: no second answer, invalid index, late answer", () => {
   const r = room({ timerSeconds: 10 });
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   assert.deepEqual(g.submitAnswer(r, "p1", 1, T0), {});
   assert.match(g.submitAnswer(r, "p1", 0, T0 + 1).error, /already/i);
   assert.match(g.submitAnswer(r, "p2", 5, T0).error, /valid/i);
@@ -128,7 +134,7 @@ test("answers lock: no second answer, invalid index, late answer", () => {
 
 test("tick resolves when the timer ends or everyone has answered", () => {
   const r = room({ timerSeconds: 10 });
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   assert.equal(g.tickRoom(r, T0 + 5000), false);
   g.submitAnswer(r, "p1", 0, T0); g.submitAnswer(r, "p2", 0, T0);
   assert.equal(g.tickRoom(r, T0 + 5000), false); // p3 still thinking
@@ -136,14 +142,14 @@ test("tick resolves when the timer ends or everyone has answered", () => {
   assert.equal(r.phase, "reveal");
 
   const r2 = room({ timerSeconds: 10 });
-  g.startGame(r2, [B], T0, noFlip);
+  begin(r2, [B], T0, noFlip);
   for (const id of ["p1", "p2", "p3"]) g.submitAnswer(r2, id, 0, T0 + 100);
   assert.equal(g.tickRoom(r2, T0 + 200), true); // early finish
 });
 
 test("an offline player does not stall the round", () => {
   const r = room({ timerSeconds: 10 });
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   g.removePlayer(r, "p3");
   g.submitAnswer(r, "p1", 0, T0); g.submitAnswer(r, "p2", 0, T0);
   assert.equal(g.allAnswered(r), true);
@@ -151,7 +157,7 @@ test("an offline player does not stall the round", () => {
 
 test("reveal auto-advances only when configured; otherwise the host taps Next", () => {
   const manual = room({ revealAdvanceSeconds: 0 });
-  g.startGame(manual, [B, N], T0, noFlip);
+  begin(manual, [B, N], T0, noFlip);
   g.resolveQuestion(manual, T0 + 1);
   assert.equal(g.tickRoom(manual, T0 + 999999), false);
   assert.deepEqual(g.advanceQuestion(manual, T0 + 5), {});
@@ -161,7 +167,7 @@ test("reveal auto-advances only when configured; otherwise the host taps Next", 
   assert.equal(manual.phase, "flip");
 
   const auto = room({ revealAdvanceSeconds: 5 });
-  g.startGame(auto, [B, N], T0, noFlip);
+  begin(auto, [B, N], T0, noFlip);
   g.resolveQuestion(auto, T0 + 1);
   assert.equal(g.tickRoom(auto, T0 + 3000), false);
   assert.equal(g.tickRoom(auto, T0 + 6001), true);
@@ -173,7 +179,7 @@ test("reveal auto-advances only when configured; otherwise the host taps Next", 
 
 test("a full game ends with winners; ties share the win", () => {
   const r = room({ timerSeconds: 10 });
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   g.submitAnswer(r, "p1", 1, T0 + 5000);
   g.submitAnswer(r, "p2", 0, T0 + 5000);
   g.resolveQuestion(r, T0 + 10000);
@@ -186,7 +192,7 @@ test("a full game ends with winners; ties share the win", () => {
   assert.equal(st[2].rank, 2);
 
   const tie = room();
-  g.startGame(tie, [B], T0, noFlip);
+  begin(tie, [B], T0, noFlip);
   g.resolveQuestion(tie, T0 + 1); // nobody answered
   g.advanceQuestion(tie, T0 + 2);
   assert.equal(tie.winnerIds.length, 3);
@@ -194,7 +200,7 @@ test("a full game ends with winners; ties share the win", () => {
 
 test("play again returns to the lobby, keeps connected players, resets scores", () => {
   const r = room();
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   g.submitAnswer(r, "p1", 1, T0);
   g.removePlayer(r, "p3");
   g.resolveQuestion(r, T0 + 1);
@@ -214,15 +220,15 @@ test("lobby rules: unique names, trimming, full room, late join", () => {
   for (let i = 0; i < g.MAX_PLAYERS - 2; i++) g.addPlayer(r, `p${i}`, `P${i}`);
   assert.match(g.addPlayer(r, "late", "Late").error, /full/i);
   const r2 = room();
-  g.startGame(r2, [B], T0);
+  begin(r2, [B], T0);
   assert.match(g.addPlayer(r2, "z", "Zed").error, /in progress/i);
 });
 
 test("start needs a player and a non-empty deck", () => {
   const empty = g.createRoom("ABCD");
-  assert.match(g.startGame(empty, [B], T0).error, /one player/i);
+  assert.match(begin(empty, [B], T0).error, /one player/i);
   const r = room({ mix: "number" });
-  assert.match(g.startGame(r, [B], T0).error, /no questions/i);
+  assert.match(begin(r, [B], T0).error, /no questions/i);
 });
 
 test("settings are sanitised and lobby-only", () => {
@@ -233,13 +239,13 @@ test("settings are sanitised and lobby-only", () => {
   assert.equal(r.mix, "mixed");
   assert.equal(r.revealAdvanceSeconds, 0);
   g.addPlayer(r, "a", "Ann");
-  g.startGame(r, [B], T0);
+  begin(r, [B], T0);
   assert.match(g.setSettings(r, { timerSeconds: 30 }).error, /lobby/i);
 });
 
 test("rejoin rebinds a seat only with the private token", () => {
   const r = room();
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   g.submitAnswer(r, "p1", 1, T0);
   g.removePlayer(r, "p1");
   assert.equal(r.players[0].connected, false);
@@ -264,7 +270,7 @@ test("lobby leave frees the name; mid-game leave keeps the seat", () => {
 
 test("question-phase snapshots never carry the answer, points table or others' picks", () => {
   const r = room({ timerSeconds: 20 });
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   g.submitAnswer(r, "p1", 1, T0 + 100);
   for (const viewer of ["p1", "p2", null]) {
     const s = g.toPublicState(r, viewer, T0 + 200);
@@ -285,7 +291,7 @@ test("question-phase snapshots never carry the answer, points table or others' p
 
 test("reveal snapshots include the answer, every pick and standings", () => {
   const r = room();
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   g.submitAnswer(r, "p1", 1, T0);
   g.resolveQuestion(r, T0 + 1);
   const s = g.toPublicState(r, "p2", T0 + 2);
@@ -307,7 +313,7 @@ test("lobby snapshot has no question and exposes only roster and settings", () =
 
 test("a seeded full game with the real deck builder stays consistent", () => {
   const r = room({ questionCount: 6, timerSeconds: 10 });
-  g.startGame(r, [B, N, { ...B, q: "b2" }, { ...N, q: "n2" }, { ...B, q: "b3" }], T0, seeded(7));
+  begin(r, [B, N, { ...B, q: "b2" }, { ...N, q: "n2" }, { ...B, q: "b3" }], T0, seeded(7));
   let t = T0;
   while (r.phase !== "over") {
     for (const p of r.players) g.submitAnswer(r, p.id, 0, t + 100);
@@ -334,14 +340,14 @@ test("question count is always even and within bounds", () => {
 
 test("the first half rewards wrong answers and the second half rewards right ones", () => {
   const r = room({ questionCount: 4, timerSeconds: 10 });
-  g.startGame(r, [B, { ...B, q: "b2" }, { ...B, q: "b3" }, { ...B, q: "b4" }], T0, noFlip);
+  begin(r, [B, { ...B, q: "b2" }, { ...B, q: "b3" }, { ...B, q: "b4" }], T0, noFlip);
   assert.equal(g.flipIndex(4), 2);
   assert.deepEqual([0, 1, 2, 3].map((i) => g.modeOf(r, i)), ["wrong", "wrong", "right", "right"]);
 });
 
 test("second half: only a right answer scores, with a first-right bonus", () => {
   const r = room({ questionCount: 4, timerSeconds: 10 });
-  g.startGame(r, [B, { ...B, q: "b2" }, { ...B, q: "b3" }, { ...B, q: "b4" }], T0, noFlip);
+  begin(r, [B, { ...B, q: "b2" }, { ...B, q: "b3" }, { ...B, q: "b4" }], T0, noFlip);
   let t = T0;
   // first half: nothing special, everybody answers wrong instantly
   for (let i = 0; i < 2; i++) {
@@ -372,7 +378,7 @@ test("second half: only a right answer scores, with a first-right bonus", () => 
 
 test("second half number questions pay the number base for the right choice", () => {
   const r = room({ questionCount: 4, timerSeconds: 10 });
-  g.startGame(r, [B, { ...B, q: "b2" }, N, { ...N, q: "n2" }], T0, noFlip);
+  begin(r, [B, { ...B, q: "b2" }, N, { ...N, q: "n2" }], T0, noFlip);
   r.deck = [g.makeQuestion(B, noFlip), g.makeQuestion({ ...B, q: "b2" }, noFlip), g.makeQuestion(N, noFlip), g.makeQuestion({ ...N, q: "n2" }, noFlip)];
   r.qIndex = 2;
   const q = g.currentQuestion(r);
@@ -383,7 +389,7 @@ test("second half number questions pay the number base for the right choice", ()
 
 test("the rules-flip card shows once, with scores, and hides the next question", () => {
   const r = room({ questionCount: 4, timerSeconds: 10, revealAdvanceSeconds: 5 });
-  g.startGame(r, [B, { ...B, q: "b2" }, { ...B, q: "b3" }, { ...B, q: "b4" }], T0, noFlip);
+  begin(r, [B, { ...B, q: "b2" }, { ...B, q: "b3" }, { ...B, q: "b4" }], T0, noFlip);
   let t = T0;
   for (let i = 0; i < 2; i++) {
     for (const p of r.players) g.submitAnswer(r, p.id, 1, t);
@@ -410,7 +416,26 @@ test("the rules-flip card shows once, with scores, and hides the next question",
 
 test("a one-question deck never flips", () => {
   const r = room({ questionCount: 4 });
-  g.startGame(r, [B], T0, noFlip);
+  begin(r, [B], T0, noFlip);
   assert.equal(g.flipIndex(1), null);
   assert.equal(g.modeOf(r), "wrong");
+});
+
+test("start opens the how-to-play intro; nothing is asked or hidden-leaked until the host continues", () => {
+  const manual = room({ revealAdvanceSeconds: 0 });
+  assert.deepEqual(g.startGame(manual, [B, N], T0, noFlip), {});
+  assert.equal(manual.phase, "intro");
+  const st = g.toPublicState(manual, null, T0);
+  assert.equal(st.question, null);
+  assert.equal(g.tickRoom(manual, T0 + 10 * 60 * 1000), false, "manual pacing waits for the host");
+  assert.deepEqual(g.submitAnswer(manual, "p1", 0, T0 + 1), { error: "No question is open" });
+  assert.deepEqual(g.advanceQuestion(manual, T0 + 5000), {});
+  assert.equal(manual.phase, "question");
+  assert.equal(manual.questionStartedAt, T0 + 5000, "the timer starts when the host continues");
+
+  const auto = room({ revealAdvanceSeconds: 5 });
+  g.startGame(auto, [B, N], T0, noFlip);
+  assert.equal(g.tickRoom(auto, T0 + g.INTRO_AUTO_MS - 1), false);
+  assert.equal(g.tickRoom(auto, T0 + g.INTRO_AUTO_MS), true);
+  assert.equal(auto.phase, "question");
 });

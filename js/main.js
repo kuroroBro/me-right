@@ -152,7 +152,7 @@ function hostAction(act) {
     closeHost();
     return;
   } else if (act === "copy") {
-    navigator.clipboard?.writeText(joinLink(room.code)).then(() => toast("Join link copied"), () => toast(joinLink(room.code)));
+    copyText(joinLink(room.code));
     return;
   }
   if (r.error) toast(r.error);
@@ -171,7 +171,30 @@ function closeHost() {
 }
 
 function joinLink(code) {
-  return `${location.origin}${location.pathname.replace(/index\.html$/, "")}?join=${code}`;
+  const q = new URLSearchParams({ join: code });
+  const broker = new URLSearchParams(location.search).get("broker"); // keep a self-hosted broker so phones find the room
+  if (broker) q.set("broker", broker);
+  return `${location.origin}${location.pathname.replace(/index\.html$/, "")}?${q}`;
+}
+
+// navigator.clipboard only exists on https / localhost, so a LAN http page needs the old way.
+function copyText(text) {
+  const done = () => toast("Join link copied");
+  const fallback = () => {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { /* blocked */ }
+    ta.remove();
+    if (ok) done();
+    else window.prompt("Copy the join link:", text);
+  };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+  else fallback();
 }
 
 // ---------- Phone ----------
@@ -356,10 +379,10 @@ function renderPlay(st) {
     builtKey = key;
     pendingChoice = null;
     $("screen-play").classList.remove("flip-ended", "flip-novideo");
-    $("screen-play").innerHTML = st.phase === "flip" ? buildFlip(st) : st.phase === "question" ? buildQuestion(st) : buildReveal(st);
+    $("screen-play").innerHTML = st.phase === "intro" ? buildIntro(st) : st.phase === "flip" ? buildFlip(st) : st.phase === "question" ? buildQuestion(st) : buildReveal(st);
   }
   if (st.phase === "question") updateQuestion(st);
-  if (st.phase === "flip" && mode === "host" && builtNow) setupFlipVideo();
+  if ((st.phase === "flip" || st.phase === "intro") && mode === "host" && builtNow) setupFlipVideo();
 }
 
 // ---------- Rules-flip video (host screen only) ----------
@@ -417,6 +440,29 @@ function buildFlip(st) {
           <button class="btn btn-small" data-act="sound">Sound on</button>
         </div>
         <p class="muted flip-note">${auto ? "Auto pace: the round starts by itself shortly after the video." : "Start the round when everyone is ready."}</p>
+      </div>
+    </div>`;
+}
+
+// Before question 1: the how-to-play video on the host screen (skip / replay / sound); phones get a short card.
+function buildIntro(st) {
+  const text = `<p class="flip-kicker">How to play</p>
+      <h2 class="flip-title">BE WRONG!</h2>
+      <p class="flip-text">First half: pick the <strong>WRONG</strong> answer, fast.<br>On number questions the farther from the truth, the more it pays.<br>Halfway, the rules flip.</p>`;
+  if (mode !== "host") {
+    return `<div class="flip">${text}<p class="status">Watch the big screen…</p></div>`;
+  }
+  const auto = st.settings.revealAdvanceSeconds > 0;
+  return `<div class="flip flip-host">
+      <div class="flip-video"><video id="flip-video" src="video/intro.mp4" playsinline preload="auto"></video></div>
+      <div class="flip-side">
+        ${text}
+        <div class="flip-controls">
+          <button class="btn btn-gold btn-big" data-act="next"><span class="when-playing">Skip rules &amp; start</span><span class="when-ended">Start game</span></button>
+          <button class="btn" data-act="replay">Replay rules</button>
+          <button class="btn btn-small" data-act="sound">Sound on</button>
+        </div>
+        <p class="muted flip-note">${auto ? "Auto pace: question 1 starts by itself shortly after the video." : "Start the first question when everyone is ready."}</p>
       </div>
     </div>`;
 }
