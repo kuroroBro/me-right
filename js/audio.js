@@ -1,14 +1,18 @@
-// Host-screen sound: a background loop while questions are on, and a countdown tick in the
-// last seconds. Browsers only allow sound after a tap, so unlock() runs from the host's
+// Host-screen sound: a happy loop in the lobby, a background loop while questions are on, a countdown tick,
+// a drum roll that builds over the last seconds, and applause on the reveal and for the winner. Browsers only allow sound after a tap, so unlock() runs from the host's
 // button clicks. Everything is optional: with no audio support the game is silent.
 const KEY = "meright.music";
 const MUSIC_VOLUME = 0.22;
 
 let ctx = null;
-let music = null;
-let wanted = false; // should the loop be playing right now?
-let fade = null;
+const TRACKS = { lobby: { src: "audio/lobby-loop.mp3", volume: 0.3 }, game: { src: "audio/game-loop.wav", volume: MUSIC_VOLUME } };
+const tracks = {}; // name -> { el, fade }
+let want = null; // which loop should be playing right now
 let lastTick = null;
+let ducked = false;
+let prevPhase = null;
+let rolled = false; // a drum roll already played for this question
+const sfx = {}; // name -> Audio (primed on unlock)
 
 function stored() {
   try {
@@ -30,56 +34,109 @@ export function setOn(value) {
   } catch {
     /* storage blocked */
   }
+  if (!on) stopRoll();
   apply();
 }
 
-// Call from a click handler.
+// Call from a click handler (the native app has no such restriction).
 export function unlock() {
   try {
     ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
     if (ctx.state === "suspended") ctx.resume();
-    if (!music) {
-      music = new Audio("audio/game-loop.wav");
-      music.loop = true;
-      music.volume = 0;
-      music.preload = "auto";
-    }
   } catch {
     ctx = null;
+  }
+  for (const [name, t] of Object.entries(TRACKS)) {
+    if (tracks[name]) continue;
+    const el = new Audio(t.src);
+    el.loop = true;
+    el.volume = 0;
+    el.preload = "auto";
+    tracks[name] = { el, fade: null };
+  }
+  for (const name of ["join-pop", "drumroll", "reveal-clap", "finale"]) {
+    if (sfx[name]) continue;
+    const el = new Audio(`audio/${name}.mp3`);
+    el.preload = "auto";
+    sfx[name] = el;
   }
   apply();
 }
 
-function ramp(to, ms) {
-  if (!music) return;
-  clearInterval(fade);
-  const from = music.volume;
+function ramp(name, to, ms) {
+  const tr = tracks[name];
+  if (!tr) return;
+  clearInterval(tr.fade);
+  const from = tr.el.volume;
   const steps = Math.max(1, Math.round(ms / 50));
   let i = 0;
-  fade = setInterval(() => {
+  tr.fade = setInterval(() => {
     i += 1;
-    music.volume = Math.min(1, Math.max(0, from + ((to - from) * i) / steps));
+    tr.el.volume = Math.min(1, Math.max(0, from + ((to - from) * i) / steps));
     if (i >= steps) {
-      clearInterval(fade);
-      if (to === 0) music.pause();
+      clearInterval(tr.fade);
+      if (to === 0) tr.el.pause();
     }
   }, 50);
 }
 
 function apply() {
-  if (!music) return;
-  if (wanted && on) {
-    if (music.paused) music.play().catch(() => {});
-    ramp(MUSIC_VOLUME, 800);
-  } else if (!music.paused) {
-    ramp(0, wanted ? 150 : 500);
+  for (const name of Object.keys(tracks)) {
+    const el = tracks[name].el;
+    if (on && want === name) {
+      if (el.paused) el.play().catch(() => {});
+      ramp(name, TRACKS[name].volume * (ducked ? 0.35 : 1), ducked ? 200 : 800);
+    } else if (!el.paused) {
+      ramp(name, 0, want ? 400 : 500);
+    }
   }
 }
 
-// Question and reveal screens have music; videos, lobby and the end screen do not.
+function play(name, volume = 0.85) {
+  const el = sfx[name];
+  if (!el || !on) return;
+  try {
+    el.pause();
+    el.currentTime = 0;
+    el.volume = volume;
+    el.play().catch(() => {});
+  } catch {
+    /* sound is optional */
+  }
+}
+
+function stopRoll() {
+  const el = sfx.drumroll;
+  if (el && !el.paused) el.pause();
+  if (ducked) {
+    ducked = false;
+    apply();
+  }
+}
+
+// The lobby, question and reveal screens have music (the lobby's is a different, happier loop); videos and the end
+// screen do not. Phase changes also trigger the reveal applause and the winner's cheer.
 export function scene(phase) {
-  wanted = phase === "question" || phase === "reveal";
+  const was = prevPhase;
+  prevPhase = phase;
+  want = phase === "lobby" ? "lobby" : phase === "question" || phase === "reveal" ? "game" : null;
+  if (phase !== "question") lastTick = null;
+  if (phase === "question" && was !== "question") rolled = false;
+  if (phase === "reveal" && was === "question") {
+    stopRoll();
+    play("reveal-clap", 0.9);
+  } else if (phase === "over" && was !== "over" && was !== null) {
+    stopRoll();
+    play("finale", 0.9);
+  } else if (phase !== "question") {
+    stopRoll();
+  }
   apply();
+}
+
+// A new player appears in the lobby.
+export function joined() {
+  play("join-pop", 0.8);
 }
 
 function beep(freq, ms, gain) {
@@ -101,5 +158,11 @@ function beep(freq, ms, gain) {
 export function countdown(secondsLeft) {
   if (secondsLeft === lastTick) return;
   lastTick = secondsLeft;
+  if (secondsLeft === 3 && !rolled) {
+    rolled = true;
+    ducked = true;
+    apply();
+    play("drumroll", 0.8);
+  }
   if (secondsLeft >= 1 && secondsLeft <= 5) beep(secondsLeft === 1 ? 1175 : 880, secondsLeft === 1 ? 220 : 90, 0.12);
 }

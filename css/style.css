@@ -23,7 +23,7 @@ body {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 #app { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; }
-body.is-host #app { max-width: 1180px; }
+body.is-host #app { max-width: 73.75rem; } /* rem, so a TV with a bigger root size gets a proportionally wider page */
 .hidden { display: none !important; }
 .screen { display: flex; flex-direction: column; gap: 16px; }
 h1, h2, h3, p { margin: 0; }
@@ -225,3 +225,52 @@ body.is-host .audio-toggle { display: inline-block; }
 .flip-host .flip-controls { justify-content: center; }
 
 .video-slot { position: absolute; inset: 0; }
+
+/* Inside the GonGames app the TV shows the picture only. The device in the host's hand
+   has native buttons (see js/main.js, "Native app bridge"). */
+html.native #screen-lobby .panel,
+html.native #screen-lobby .lobby-actions,
+html.native #screen-lobby [data-act="copy"],
+html.native #screen-home,
+html.native .next-row,
+html.native .flip-controls,
+html.native .unmute,
+html.native .audio-toggle,
+html.native .credit { display: none !important; }
+
+/* ---- Host lobby: stick-figure crowd ---- */
+.crowd { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 14px 22px; min-height: 150px; }
+.crowd-item { width: clamp(96px, 11vw, 150px); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.crowd-item .stick { width: 100%; height: auto; overflow: visible; animation: crowd-bob var(--d, 0.9s) ease-in-out var(--delay, 0s) infinite alternate; }
+.crowd-item .arm { transform-box: view-box; transform-origin: 30px 36px; animation: crowd-wave var(--d, 0.9s) ease-in-out var(--delay, 0s) infinite alternate; }
+.crowd-item .arm.r { animation-direction: alternate-reverse; }
+.crowd-name { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-weight: 700; font-size: 0.95rem; max-width: 180%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.is-host .crowd-name { font-size: 1.25rem; padding: 4px 16px; }
+.crowd-item.new { animation: crowd-pop 0.7s cubic-bezier(0.2, 1.6, 0.4, 1); }
+.crowd-item.off { opacity: 0.35; }
+.crowd-item.off .stick, .crowd-item.off .arm { animation-play-state: paused; }
+@keyframes crowd-pop { from { transform: translateY(-80px) scale(0.3); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes crowd-bob { from { transform: translateY(0); } to { transform: translateY(-9px); } }
+@keyframes crowd-wave { from { transform: rotate(-28deg); } to { transform: rotate(32deg); } }
+@media (prefers-reduced-motion: reduce) { .crowd-item .stick, .crowd-item .arm, .crowd-item.new { animation: none; } }
+
+/* ---- Leaderboard movement ---- */
+.results .row { grid-template-columns: 2.2em 1fr auto auto 2.8em; position: relative; }
+.results .row .mv { font-size: .8rem; font-weight: 800; text-align: right; }
+.results .row .mv.up { color: var(--good); }
+.results .row .mv.down { color: var(--pink); }
+.results.dense .row { padding: 3px 0; font-size: .92rem; }
+.results.dense .row .nm small { display: inline; margin-left: 6px; }
+
+/* ---- Host screen: video on the left, title and standings on the right (the TV is wide) ---- */
+@media (min-aspect-ratio: 4/3) {
+  body.is-host .flip-host { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: center; gap: 22px; text-align: left; }
+  body.is-host .flip-host { min-height: calc(100vh - 5rem); }
+  body.is-host .flip-host .flip-video { width: 100%; }
+  body.is-host .flip-host .flip-side { align-items: stretch; width: 100%; min-width: 0; }
+  body.is-host .flip-host .flip-title, body.is-host .flip-host .winner { text-align: center; }
+  body.is-host .flip-host .standings { width: 100%; padding: 4px 12px; }
+  body.is-host .flip-host .standings .row { padding: 4px 0; font-size: .95rem; }
+}
+
+body.is-host .flip-host .flip-title { font-size: clamp(2.2rem, 4vw, 4rem); line-height: 1.05; }

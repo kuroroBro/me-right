@@ -73,9 +73,77 @@ function chips(players, { marks = false } = {}) {
     .join("");
 }
 
+// ---------- Native app bridge (GonGames) ----------
+// Inside the GonGames app the page runs in a web view with ?native=1. The TV shows the
+// page with no buttons (it cannot be touched); the phone or tablet holding the app shows
+// native controls and drives the game through window.meRight, and hears about every state
+// change through the "meRight" message handler.
+
+const PARAMS = new URLSearchParams(location.search);
+const NATIVE = PARAMS.has("native");
+if (NATIVE) document.documentElement.classList.add("native");
+
+function nativePost(msg) {
+  try {
+    window.webkit?.messageHandlers?.meRight?.postMessage(msg);
+  } catch {
+    /* not inside the app */
+  }
+}
+
+// The host screen is a TV: size everything from the width so a 1920x1080 screen looks like the 1280x720 design.
+function fitHostScreen() {
+  const apply = () => { if (mode === "host" || document.body.classList.contains("is-host")) document.documentElement.style.fontSize = `${Math.max(16, window.innerWidth / 80)}px`; };
+  apply();
+  if (!fitHostScreen.bound) { fitHostScreen.bound = true; window.addEventListener("resize", apply); }
+}
+
+function nativeReport() {
+  if (!NATIVE || !room) return;
+  const st = G.toPublicState(room, null, Date.now());
+  nativePost({
+    event: "state",
+    phase: st.phase,
+    code: st.code,
+    players: st.players.map((p) => ({ name: p.name, connected: p.connected, answered: p.answered, score: p.score })),
+    settings: st.settings,
+    qIndex: st.qIndex,
+    total: st.total,
+    flipAt: st.flipAt,
+    mode: st.mode,
+    minPlayers: G.MIN_PLAYERS,
+    videoEnded: !!document.querySelector(".flip-ended"),
+  });
+}
+
+window.__mrLog = (text) => nativePost({ event: "log", text });
+// Diagnostics for the native app: what the rules/flip video element is doing (a TV is hard to inspect).
+if (NATIVE) {
+  setInterval(() => {
+    const v = hostVideo;
+    nativePost({ event: "media", has: !!v, rs: v ? v.readyState : -1, ns: v ? v.networkState : -1,
+      err: v && v.error ? v.error.code : 0, paused: v ? v.paused : true, t: v ? Math.round(v.currentTime * 10) / 10 : 0,
+      src: v ? (v.currentSrc || v.src || "").split("/").pop() : "", w: window.innerWidth, h: window.innerHeight });
+  }, 1500);
+}
+
+window.meRight = {
+  startHost: () => startHost(),
+  act: (a) => mode === "host" && hostAction(a),
+  set(key, value) {
+    if (mode !== "host") return;
+    const r = G.setSettings(room, { [key]: key === "mix" ? String(value) : Number(value) });
+    if (r.error) toast(r.error);
+    else store.saveSettings(G.currentSettings(room));
+    pushState();
+  },
+  leave: () => leaveRoom(),
+};
+
 // ---------- Host ----------
 
 async function startHost() {
+  sound.unlock(); // the Host button is the tap browsers need before they allow sound
   setHomeError("");
   $("host-btn").disabled = true;
   room = G.createRoom("----", store.loadSettings());
@@ -87,16 +155,19 @@ async function startHost() {
         pushState();
       },
       onError: (m) => toast(m),
+      onStatus: (ok, m) => { toast(m); nativePost({ event: "net", ok, message: ok ? "" : m }); },
     });
   } catch (err) {
     room = null;
     $("host-btn").disabled = false;
     setHomeError(err.message);
+    nativePost({ event: "error", message: err.message });
     return;
   }
   room.code = net.code;
   mode = "host";
   document.body.classList.add("is-host");
+  fitHostScreen();
   keepAwake();
   clockTimer = setInterval(() => {
     if (G.tickRoom(room, Date.now())) pushState();
@@ -109,6 +180,7 @@ function pushState() {
   const now = Date.now();
   net.broadcastEach("state", (id) => G.toPublicState(room, id, now));
   render(G.toPublicState(room, null, now));
+  nativeReport();
 }
 
 function onHostMessage(playerId, event, payload) {
@@ -147,7 +219,7 @@ function hostAction(act) {
   let r = {};
   if (act === "start") r = G.startGame(room, POOL, now);
   else if (act === "next") r = G.advanceQuestion(room, now);
-  else if (act === "replay") { G.holdVideoPhase(room, now); return flipVideo((v) => { v.currentTime = 0; videoScreen().classList.remove("flip-ended"); v.muted = false; v.volume = 1; syncSoundButton(v); v.play().catch(() => { v.muted = true; syncSoundButton(v); v.play().catch(() => {}); }); }); }
+  else if (act === "replay") { G.holdVideoPhase(room, now); return flipVideo((v) => { v.currentTime = 0; videoScreen().classList.remove("flip-ended"); nativeReport(); v.muted = false; v.volume = 1; syncSoundButton(v); v.play().catch(() => { v.muted = true; syncSoundButton(v); v.play().catch(() => {}); }); }); }
   else if (act === "sound") return flipVideo((v) => { v.muted = !v.muted; if (!v.muted) v.volume = 1; syncSoundButton(v); });
   else if (act === "again") r = G.playAgain(room);
   else if (act === "close") {
@@ -169,6 +241,10 @@ function closeHost() {
     /* already closed */
   }
   clearInterval(clockTimer);
+  if (NATIVE) {
+    nativePost({ event: "closed" });
+    return;
+  }
   location.href = location.pathname;
 }
 
@@ -231,6 +307,7 @@ async function joinGame(rawCode, name, tokenIn) {
   store.saveSession({ code, token, name: res.name });
   document.body.classList.remove("is-host");
   keepAwake();
+  nativePost({ event: "joined" });
   return {};
 }
 
@@ -258,6 +335,7 @@ function leaveRoom(message) {
   client = null;
   mode = null;
   store.clearSession();
+  nativePost({ event: "left", message: message || "" });
   $("overlay").classList.add("hidden");
   builtKey = lobbyKey = null;
   show("home");
@@ -307,6 +385,99 @@ function render(st) {
   else renderPlay(st);
 }
 
+// The host's lobby shows each player as a little stick figure with their name. A figure pops in once, when its
+// player joins, then keeps waving; it is not rebuilt on every state update, so the animation never restarts.
+// Ranking animation: after each question the leaderboard rows slide from where they were to where they are now,
+// totals count up, and a small arrow shows how far each player moved.
+const lastShown = new Map(); // player name -> { score, order } as last displayed
+function animateRanking(st) {
+  const rows = [...document.querySelectorAll(".results .row[data-name]")];
+  if (!rows.length) return;
+  const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const prevOrder = rows
+    .map((r) => ({ name: r.dataset.name, score: (lastShown.get(r.dataset.name) || { score: 0 }).score }))
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .map((x) => x.name);
+  const hadHistory = lastShown.size > 0;
+  rows.forEach((row, newIdx) => {
+    const name = row.dataset.name;
+    const score = Number(row.dataset.score);
+    const prev = lastShown.get(name);
+    const from = prev ? prev.score : 0;
+    const oldIdx = prevOrder.indexOf(name);
+    const delta = oldIdx - newIdx; // > 0: climbed
+    const mv = row.querySelector(".mv");
+    if (hadHistory && delta !== 0 && mv) {
+      mv.textContent = delta > 0 ? `▲${delta}` : `▼${-delta}`;
+      mv.classList.add(delta > 0 ? "up" : "down");
+    }
+    if (reduce) return;
+    const h = row.offsetHeight;
+    const delay = 700;
+    if (hadHistory && delta !== 0) {
+      row.animate([{ transform: `translateY(${delta * h}px)`, zIndex: delta > 0 ? 2 : 1 }, { transform: "none", zIndex: delta > 0 ? 2 : 1 }], { duration: 900, delay, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "backwards" });
+      if (delta > 0) row.animate([{ background: "rgba(255, 210, 63, 0.35)" }, { background: "transparent" }], { duration: 1600, delay, fill: "backwards" });
+    }
+    const tot = row.querySelector(".tot");
+    const gain = row.querySelector(".pts:not(.zero)");
+    if (gain) gain.animate([{ transform: "scale(0.2)", opacity: 0 }, { transform: "scale(1.35)", opacity: 1, offset: 0.6 }, { transform: "none", opacity: 1 }], { duration: 500, delay: 250, easing: "ease-out", fill: "backwards" });
+    if (tot && score !== from) {
+      const start = performance.now() + delay;
+      tot.textContent = String(from);
+      const step = (now) => {
+        const k = Math.min(1, Math.max(0, (now - start) / 900));
+        tot.textContent = String(Math.round(from + (score - from) * k));
+        if (k < 1 && tot.isConnected) requestAnimationFrame(step);
+        else tot.textContent = String(score);
+      };
+      requestAnimationFrame(step);
+    }
+  });
+  lastShown.clear();
+  rows.forEach((row, i) => lastShown.set(row.dataset.name, { score: Number(row.dataset.score), order: i }));
+}
+
+const crowd = new Map(); // player name -> element
+const CROWD_COLORS = ["#ff3d7f", "#ffd23f", "#35e0d3", "#9b7bff", "#ff7a59", "#3ddc84"];
+function stickFigure(name, index) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const c = CROWD_COLORS[index % CROWD_COLORS.length]; // by join order, so neighbours differ
+  const smile = h % 2 ? "M25 19q5 5 10 0" : "M25 18q5 7 10 0";
+  return `<svg viewBox="0 0 60 92" class="stick" style="--c:${c};--d:${0.7 + (h % 5) * 0.12}s;--delay:-${(h % 7) * 0.13}s" aria-hidden="true">
+    <circle cx="30" cy="16" r="11" fill="#14081f" stroke="var(--c)" stroke-width="4"/>
+    <circle cx="26" cy="14" r="1.6" fill="var(--c)"/><circle cx="34" cy="14" r="1.6" fill="var(--c)"/>
+    <path d="${smile}" fill="none" stroke="var(--c)" stroke-width="2.2" stroke-linecap="round"/>
+    <g stroke="var(--c)" stroke-width="4" stroke-linecap="round" fill="none">
+      <path d="M30 27V58"/><path d="M30 58 17 86"/><path d="M30 58 43 86"/>
+      <path class="arm l" d="M30 36 12 24"/><path class="arm r" d="M30 36 48 24"/>
+    </g></svg>`;
+}
+function renderCrowd(players) {
+  const box = $("lobby-roster");
+  box.classList.add("crowd");
+  box.classList.remove("roster");
+  let fresh = 0;
+  const names = new Set(players.map((p) => p.name));
+  for (const [name, el] of crowd) {
+    if (!names.has(name)) { el.remove(); crowd.delete(name); }
+  }
+  for (const p of players) {
+    let el = crowd.get(p.name);
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "crowd-item new";
+      el.innerHTML = `${stickFigure(p.name, crowd.size)}<span class="crowd-name"></span>`;
+      el.querySelector(".crowd-name").textContent = p.name;
+      box.appendChild(el);
+      crowd.set(p.name, el);
+      if (p.connected) fresh += 1;
+    }
+    el.classList.toggle("off", !p.connected);
+  }
+  if (fresh) sound.joined();
+}
+
 function renderLobby(st) {
   show("lobby");
   builtKey = null;
@@ -316,14 +487,18 @@ function renderLobby(st) {
   const live = st.players.filter((p) => p.connected);
   if (lobbyKey !== key) {
     lobbyKey = key;
+    crowd.clear();
+    lastShown.clear();
     const s = st.settings;
     const opt = (vals, cur, label) => vals.map((v) => `<option value="${v}"${v === cur ? " selected" : ""}>${label(v)}</option>`).join("");
     el.innerHTML = host
       ? `<h1 class="title" style="font-size:clamp(2rem,6vw,3.4rem)">Me <span>Right</span></h1>
          <div class="room-code-box">
-           <span>On your phone, go to</span>
+           ${NATIVE
+             ? `<span>On your phone, open GonGames, choose Join, then Me Right, and enter the code</span>`
+             : `<span>On your phone, go to</span>
            <div class="room-link"><strong style="font-size:1.1rem;letter-spacing:0;padding:0;color:var(--text)">${esc(location.host + location.pathname.replace(/index\.html$/, ""))}</strong></div>
-           <span>and enter the code</span>
+           <span>and enter the code</span>`}
            <strong id="lobby-code">${esc(st.code)}</strong>
            <button class="btn btn-small" data-act="copy">Copy join link</button>
          </div>
@@ -355,7 +530,8 @@ function renderLobby(st) {
          </div>
          <div class="lobby-actions"><button class="btn" id="leave-btn">Leave room</button></div>`;
   }
-  $("lobby-roster").innerHTML = chips(st.players);
+  if (host) renderCrowd(st.players);
+  else $("lobby-roster").innerHTML = chips(st.players);
   if (host) {
     $("start-btn").disabled = live.length < G.MIN_PLAYERS;
     $("lobby-hint").textContent = live.length ? `${live.length} player${live.length === 1 ? "" : "s"} joined` : "Waiting for players to join…";
@@ -387,6 +563,7 @@ function renderPlay(st) {
     $("screen-play").innerHTML = st.phase === "intro" ? buildIntro(st) : st.phase === "flip" ? buildFlip(st) : st.phase === "question" ? buildQuestion(st) : buildReveal(st);
   }
   if (st.phase === "question") updateQuestion(st);
+  if (st.phase === "reveal" && builtNow) animateRanking(st);
   if ((st.phase === "flip" || st.phase === "intro") && mode === "host" && builtNow) setupFlipVideo();
 }
 
@@ -441,7 +618,7 @@ function setupFlipVideo() {
   const screen = videoScreen();
   const nameEl = document.querySelector(".win-name"); // winner video: the name appears with the reveal
   v.ontimeupdate = nameEl ? () => nameEl.classList.toggle("on", v.currentTime >= 3.2) : null;
-  v.onended = () => screen.classList.add("flip-ended");
+  v.onended = () => { screen.classList.add("flip-ended"); nativeReport(); };
   v.onerror = () => screen.classList.add("flip-ended", "flip-novideo");
   v.muted = false;
   v.volume = 1;
@@ -577,14 +754,15 @@ function buildReveal(st) {
       </div>`;
     })
     .join("");
-  const sorted = res.results.slice().sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
-  const total = Object.fromEntries(st.standings.map((s) => [s.playerId, s.score]));
+  // The table is the leaderboard (overall order), so you can watch players climb and fall each question.
+  const byId = Object.fromEntries(res.results.map((r) => [r.playerId, r]));
   const me = st.players.find((p) => p.you);
-  const rows = sorted
-    .map((r, i) => {
+  const rows = st.standings
+    .map((sr) => {
+      const r = byId[sr.playerId] || { name: sr.name, points: 0, status: "none", first: false, playerId: sr.playerId };
       const note = r.status === "right" ? " (right)" : r.status === "none" ? " (no answer)" : "";
       const flop = r.first ? (st.mode === "right" ? `<small>first to be right +${G.SCORING.firstRightBonus}</small>` : `<small>first to flop +${G.SCORING.firstWrongBonus}</small>`) : "";
-      return `<div class="row${me && me.id === r.playerId ? " you" : ""}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}${note}${flop}</span><span class="pts${r.points ? "" : " zero"}">${pts(r.points)}</span><span class="tot">${total[r.playerId] ?? 0}</span></div>`;
+      return `<div class="row${me && me.id === r.playerId ? " you" : ""}" data-name="${esc(sr.name)}" data-score="${sr.score}"><span class="rk">${sr.rank}</span><span class="nm">${esc(sr.name)}${note}${flop}</span><span class="pts${r.points ? "" : " zero"}">${pts(r.points)}</span><span class="tot">${sr.score}</span><span class="mv"></span></div>`;
     })
     .join("");
   let banner = "";
@@ -613,7 +791,7 @@ function buildReveal(st) {
     <h2 class="question">${esc(q.q)}</h2>
     <div class="play-grid">
       <div class="choices ${four ? "four" : "two"}">${choices}</div>
-      <div><div class="results">${rows}</div></div>
+      <div><div class="results${st.standings.length > 8 ? " dense" : ""}">${rows}</div></div>
     </div>
     ${next}`;
 }
@@ -677,9 +855,13 @@ function clearPodium() {
 const ORD = { 2: "Second", 3: "Third" };
 function podiumSteps(st) {
   const out = [];
-  for (const rank of [3, 2]) {
-    const group = st.standings.filter((s) => s.rank === rank);
-    if (group.length) out.push({ rank, names: group.map((g) => g.name).join(" & "), score: group[0].score });
+  // Places by distinct score (1st, 2nd, 3rd), so a tie for 2nd still leaves a "third place" step to reveal.
+  const scores = [...new Set(st.standings.map((s) => s.score))];
+  for (const place of [3, 2]) {
+    const score = scores[place - 1];
+    if (score === undefined) continue;
+    const group = st.standings.filter((s) => s.score === score);
+    out.push({ rank: place, names: group.map((g) => g.name).join(" & "), score });
   }
   return out;
 }
@@ -810,3 +992,12 @@ if (joinParam) {
 showRejoin();
 show("home");
 requestAnimationFrame(frame);
+if (NATIVE) {
+  // The app opens the page ready to host, or ready to join with the name it already knows.
+  if (PARAMS.get("host")) startHost();
+  else if (joinParam && PARAMS.get("name")) {
+    joinGame(joinParam, PARAMS.get("name")).then((r) => {
+      if (r.error) nativePost({ event: "error", message: r.error });
+    });
+  }
+}

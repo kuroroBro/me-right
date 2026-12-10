@@ -6,6 +6,18 @@
 // js/main.js decides what to push, using broadcastEach() so every phone gets
 // its own redacted snapshot.
 
+// Diagnostics (the native app forwards these to its log): connection steps and ICE candidate kinds.
+const dbg = (t) => { try { console.log("[room] " + t); window.__mrLog && window.__mrLog(t); } catch { /* logging only */ } };
+function trace(conn, who) {
+  const pc = conn && conn.peerConnection;
+  if (!pc) { dbg(`${who}: no peerConnection to trace`); return; }
+  pc.addEventListener("iceconnectionstatechange", () => dbg(`${who} ice=${pc.iceConnectionState}`));
+  pc.addEventListener("connectionstatechange", () => dbg(`${who} pc=${pc.connectionState}`));
+  pc.addEventListener("icegatheringstatechange", () => dbg(`${who} gathering=${pc.iceGatheringState}`));
+  pc.addEventListener("icecandidate", (e) => { if (e.candidate) dbg(`${who} cand ${e.candidate.type || "?"} ${e.candidate.protocol || ""} ${(e.candidate.address || e.candidate.candidate.split(" ")[4] || "").slice(0, 40)}`); });
+  pc.addEventListener("icecandidateerror", (e) => dbg(`${who} candidate error ${e.errorCode} ${e.url || ""} ${e.errorText || ""}`));
+}
+
 const ID_PREFIX = "meright-room-"; // distinct from the sibling games' prefixes
 // No lookalikes (0/O, 1/I/L) so codes survive being read aloud.
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -56,7 +68,7 @@ function peerOptions() {
 //                                       that player's own pending answer but
 //                                       omits everyone else's)
 //   close()                    — tear down the room
-export function hostRoom({ onMessage, onPeerClose, onError }, attempt = 0) {
+export function hostRoom({ onMessage, onPeerClose, onError, onStatus = () => {} }, attempt = 0) {
   return new Promise((resolve, reject) => {
     if (peerUnavailable()) {
       reject(new Error("Room service failed to load. Check your connection and reload."));
@@ -67,8 +79,16 @@ export function hostRoom({ onMessage, onPeerClose, onError }, attempt = 0) {
     const conns = new Map(); // playerId (conn.peer) -> conn
     let settled = false;
 
-    peer.on("open", () => {
+    peer.on("open", (id) => {
+      dbg(`host peer open ${id}`);
+      if (settled) { onStatus(true, "Room service reconnected."); return; } // re-registered after a drop
       settled = true;
+      // Joiners use this to notice a host that has gone quiet.
+      const pinger = setInterval(() => {
+        if (peer.destroyed) { clearInterval(pinger); return; }
+        const data = JSON.stringify({ event: "ping" });
+        for (const conn of conns.values()) if (conn.open) { try { conn.send(data); } catch { /* dropped */ } }
+      }, 5000);
       resolve({
         code,
         broadcast(event, payload) {
@@ -90,6 +110,9 @@ export function hostRoom({ onMessage, onPeerClose, onError }, attempt = 0) {
 
     peer.on("connection", (conn) => {
       const playerId = conn.peer;
+      dbg(`host: incoming connection from ${playerId}`);
+      trace(conn, "host");
+      conn.on("error", (e) => dbg(`host conn error ${e && e.type}`));
       conn.on("open", () => {
         conns.set(playerId, conn);
       });
@@ -117,11 +140,24 @@ export function hostRoom({ onMessage, onPeerClose, onError }, attempt = 0) {
       conn.on("error", drop);
     });
 
+    // The broker connection can drop (Wi-Fi blip, app briefly in the background). While it is down the room
+    // cannot be found, so keep re-attaching under the same id until it is back or the room is closed.
+    const keepRegistered = () => {
+      if (peer.destroyed || !peer.disconnected) return;
+      try { peer.reconnect(); } catch { /* retried on the next tick */ }
+    };
+    peer.on("disconnected", () => { dbg("host peer disconnected from broker"); onStatus(false, "Lost the room service. Reconnecting. New players cannot join until it is back."); setTimeout(keepRegistered, 1000); });
+    const watchdog = setInterval(() => { if (peer.destroyed) clearInterval(watchdog); else keepRegistered(); }, 4000);
+    for (const ev of ["online", "focus", "pageshow"]) window.addEventListener(ev, keepRegistered);
+    document.addEventListener("visibilitychange", keepRegistered);
+    peer.on("close", () => clearInterval(watchdog));
+
     peer.on("error", (err) => {
+      dbg(`host peer error ${err.type}: ${err.message}`);
       if (!settled && err.type === "unavailable-id" && attempt < 5) {
         // Code collision on the broker — roll a new one.
         peer.destroy();
-        hostRoom({ onMessage, onPeerClose, onError }, attempt + 1).then(resolve, reject);
+        hostRoom({ onMessage, onPeerClose, onError, onStatus }, attempt + 1).then(resolve, reject);
       } else if (!settled) {
         peer.destroy();
         reject(new Error("Could not reach the room service. A working room is required to play — see README."));
@@ -150,11 +186,25 @@ export function joinRoom(code, { onPush, onClose }) {
     const pending = new Map(); // reqId -> { resolve, reject, timer }
     let settled = false;
     let reqSeq = 0;
+    let lastSeen = Date.now(), pings = false, dead = false, watchdog = null;
+    const lose = (msg) => { if (dead) return; dead = true; clearInterval(watchdog); onClose(msg); };
 
-    peer.on("open", () => {
+    peer.on("open", (myId) => {
+      dbg(`join peer open ${myId}; connecting to ${normalizeCode(code)}`);
       const conn = peer.connect(ID_PREFIX + normalizeCode(code), { reliable: true });
+      trace(conn, "join");
+      conn.on("error", (e) => dbg(`join conn error ${e && e.type}`));
+      // The room was found but the direct connection never opened (a network that blocks peer-to-peer, for example).
+      const connectTimer = setTimeout(() => {
+        if (settled) return;
+        peer.destroy();
+        reject(new Error("Found the room but could not connect to the host. Check both devices are online, or try another network."));
+      }, 20000);
       conn.on("open", () => {
+        clearTimeout(connectTimer);
         settled = true;
+        // Newer hosts ping every 5 s. If they go quiet for 20 s the host is gone, even when the socket never reports it.
+        watchdog = setInterval(() => { if (pings && Date.now() - lastSeen > 20000) lose("Lost contact with the host."); }, 5000);
         window.addEventListener("pagehide", () => {
           try { conn.send(JSON.stringify({ event: "bye" })); } catch { /* leaving anyway */ }
         });
@@ -177,12 +227,14 @@ export function joinRoom(code, { onPush, onClose }) {
         });
       });
       conn.on("data", (data) => {
+        lastSeen = Date.now();
         let msg;
         try {
           msg = JSON.parse(data);
         } catch {
           return;
         }
+        if (msg && msg.event === "ping") { pings = true; return; }
         if (msg && msg.reqId !== undefined && pending.has(msg.reqId)) {
           const { resolve: res, timer } = pending.get(msg.reqId);
           clearTimeout(timer);
@@ -193,15 +245,16 @@ export function joinRoom(code, { onPush, onClose }) {
         }
       });
       conn.on("close", () => {
-        if (settled) onClose("The host closed the room.");
+        if (settled) lose("The host closed the room.");
         peer.destroy();
       });
     });
 
     peer.on("error", (err) => {
+      dbg(`join peer error ${err.type}: ${err.message}`);
       peer.destroy();
       if (settled) {
-        onClose("Room connection lost.");
+        lose("Room connection lost.");
       } else if (err.type === "peer-unavailable") {
         reject(new Error(`No room found with code ${normalizeCode(code)}. Double-check it with the host.`));
       } else {
