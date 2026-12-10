@@ -447,3 +447,7 @@ body.is-host .pod { width: 220px; }
 .my-score.compact .my-avatar { align-self: center; }
 /* the live dethroning scene */
 .throne-host .throne-frame { position: relative; width: min(96vw, calc((100vh - 6rem) * 16 / 9)); container-type: inline-size; }
+
+/* join QR on the host lobby */
+.room-qr { display: grid; justify-items: center; gap: 4px; }
+.room-qr svg { width: clamp(120px, 16vw, 190px); height: auto; border-radius: 12px; display: block; }

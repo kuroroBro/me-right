@@ -244,7 +244,7 @@ function hostAction(act) {
     closeHost();
     return;
   } else if (act === "copy") {
-    copyText(joinLink(room.code));
+    copyText(joinLink(room.code, NATIVE ? PUBLIC_URL : undefined));
     return;
   }
   if (r.error) toast(r.error);
@@ -266,11 +266,27 @@ function closeHost() {
   location.href = location.pathname;
 }
 
-function joinLink(code) {
+// Where phones that scan the QR go. In the app the page is local, so the QR needs an address phones can reach: the
+// home server on the LAN for now (Mac 2, `serve` on :8123); switch to the GitHub Pages address once that is live.
+// On the web the QR just points at the page being shown.
+const PUBLIC_URL = "http://192.168.3.109:8123/";
+function joinLink(code, base) {
   const q = new URLSearchParams({ join: code });
   const broker = new URLSearchParams(location.search).get("broker"); // keep a self-hosted broker so phones find the room
   if (broker) q.set("broker", broker);
-  return `${location.origin}${location.pathname.replace(/index\.html$/, "")}?${q}`;
+  return `${base || location.origin + location.pathname.replace(/index\.html$/, "")}?${q}`;
+}
+
+// QR code to the join link: scan it and the code is already filled in. Drawn as one SVG path (dark on a white tile).
+function qrSvg(url) {
+  if (typeof qrcode !== "function") return "";
+  const qr = qrcode(0, "M");
+  qr.addData(url);
+  qr.make();
+  const n = qr.getModuleCount(), m = 2;
+  let d = "";
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + m},${r + m}h1v1h-1z`;
+  return `<svg viewBox="0 0 ${n + m * 2} ${n + m * 2}" shape-rendering="crispEdges" role="img" aria-label="QR code to join this room"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#1b1030"/></svg>`;
 }
 
 // navigator.clipboard only exists on https / localhost, so a LAN http page needs the old way.
@@ -556,6 +572,7 @@ function renderLobby(st) {
            <div class="room-link"><strong style="font-size:1.1rem;letter-spacing:0;padding:0;color:var(--text)">${esc(location.host + location.pathname.replace(/index\.html$/, ""))}</strong></div>
            <span>and enter the code</span>`}
            <strong id="lobby-code">${esc(st.code)}</strong>
+           <div class="room-qr" title="Scan to join">${qrSvg(NATIVE ? joinLink(st.code, PUBLIC_URL) : joinLink(st.code))}<span>or scan to join</span></div>
            <button class="btn btn-small" data-act="copy">Copy join link</button>
          </div>
          <div id="lobby-roster" class="roster"></div>
