@@ -683,7 +683,7 @@ function setupFlipVideo() {
   let announced = false;
   const reveal = () => { if (winHost) winHost.classList.remove("win-wait"); };
   clearTimeout(revealScoresTimer);
-  if (winHost) revealScoresTimer = setTimeout(reveal, 9000); // never leave them hidden if the video cannot play
+  if (winHost) revealScoresTimer = setTimeout(reveal, champion ? 6000 : 9000); // never leave them hidden if the video cannot play
   v.ontimeupdate = nameEl
     ? () => {
         const on = v.currentTime >= 3.2;
@@ -942,10 +942,13 @@ function stopWinScene() {
 }
 function startWinScene(st, winners) {
   stopWinScene();
+  // the throne scene just announced the new winner: no drum roll, no second "and the winner is"
+  const champion = !!st.leadersBefore;
+  const at = (s) => (champion ? Math.max(0, s - 3.0) : s);
   const charOf = (id) => castLook((st.players.find((p) => p.id === id) || {}).character || 0);
   const scores = [...new Set(st.standings.map((s) => s.score))];
   const place = (n) => (scores[n] === undefined ? null : charOf(st.standings.find((s) => s.score === scores[n]).playerId));
-  const scene = mountWinner($("win-root"), { winners: winners.slice(0, 3).map((w) => castLook(w.character || 0)), second: place(1), third: place(2) });
+  const scene = mountWinner($("win-root"), { winners: winners.slice(0, 3).map((w) => castLook(w.character || 0)), second: place(1), third: place(2), champion });
   const nameEl = document.querySelector(".win-name");
   const winHost = document.querySelector(".win-host.win-wait");
   let raf = 0, t0 = 0, rolled, announced;
@@ -958,9 +961,9 @@ function startWinScene(st, winners) {
     const tick = () => {
       const t = (performance.now() - t0) / 1000;
       scene.render(Math.min(t, scene.duration));
-      if (!rolled && t >= 0.2) { rolled = true; sound.podiumRoll(); }
-      if (t >= 3.2 && !announced) { announced = true; if (nameEl) nameEl.classList.add("on"); sound.finale(); }
-      if (t >= 5.4) reveal();
+      if (!champion && !rolled && t >= 0.2) { rolled = true; sound.podiumRoll(); }
+      if (t >= at(3.2) && !announced) { announced = true; if (nameEl) nameEl.classList.add("on"); if (!champion) sound.finale(); }
+      if (t >= at(5.4)) reveal();
       if (t < scene.duration) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

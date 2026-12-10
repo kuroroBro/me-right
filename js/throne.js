@@ -115,7 +115,7 @@ const WIN_CSS = `
 .wn-q{position:absolute;left:0;width:1920px;top:360px;text-align:center;font-weight:900;font-size:300px;color:#8a6bd1;text-shadow:0 0 80px #8a6bd1aa}
 .wn-plaque{position:absolute;left:422px;top:890px;width:1075px;height:150px;border-radius:22px;background:linear-gradient(180deg,#f3ead0,#d8c892);border:6px solid #1b1030;box-shadow:0 14px 40px #000a;transform-origin:50% 50%}
 `;
-export function mountWinner(root, { winners, second = null, third = null }) {
+export function mountWinner(root, { winners, second = null, third = null, champion = false }) {
   if (!document.getElementById("throne-css")) {
     const st = document.createElement("style");
     st.id = "throne-css";
@@ -150,10 +150,13 @@ export function mountWinner(root, { winners, second = null, third = null }) {
   const xs = n === 1 ? [960] : n === 2 ? [890, 1030] : [830, 960, 1090];
   const sc = n === 1 ? 1.3 : n === 2 ? 1.05 : 0.9;
 
-  function render(t) {
+  // champion: the throne scene already announced the winner, so skip the drum roll and start at the reveal.
+  const skip = champion ? 3.0 : 0;
+  function render(clock) {
+    const t = clock + skip;
     const revealed = t >= 3.0;
     spot.style.opacity = revealed ? 0.55 + 0.25 * Math.sin(t * 3) : 0.25 + 0.2 * Math.sin(t * 9);
-    title.textContent = revealed ? "WINNER!" : t > 1.2 ? "AND THE WINNER IS…" : "AND THE WINNER IS";
+    title.textContent = revealed ? (champion ? "NEW CHAMPION!" : "WINNER!") : t > 1.2 ? "AND THE WINNER IS…" : "AND THE WINNER IS";
     title.style.transform = revealed ? `scale(${1 + 0.12 * Math.max(0, 1 - (t - 3) * 3)})` : `scale(${1 + 0.02 * Math.sin(t * 14)})`;
     q.style.opacity = revealed ? 0 : 0.35 + 0.25 * Math.sin(t * 8);
     let out = "";
@@ -184,5 +187,5 @@ export function mountWinner(root, { winners, second = null, third = null }) {
     conf.innerHTML = c;
   }
   render(0);
-  return { render, duration: WINNER_SECONDS };
+  return { render, duration: WINNER_SECONDS - skip };
 }
