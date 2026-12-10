@@ -29,7 +29,7 @@ export const SCORING = {
 };
 // Final round: after the last question the players vote on a rapid-fire bonus round.
 export const RAPID_COUNT = 5;
-export const RAPID_SECONDS = 8;
+export const RAPID_SECONDS = 6;
 export const RAPID_REVEAL_MS = 3500;
 export const RAPID_BASE = 100; // right answer; plus up to RAPID_SPEED more for speed
 export const RAPID_SPEED = 100;
