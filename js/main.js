@@ -653,6 +653,13 @@ function head(st) {
 
 // Halfway: the rules flip. The host screen plays the explainer video (skip / replay / sound);
 // phones show the short text card.
+// Players see only their own score: the full ranking belongs to the host screen.
+function myScoreCard(st, compact = false) {
+  // st.standings is only sent after a reveal, so read the score from the player list (always present).
+  const me = st.players.find((p) => p.you);
+  return `<div class="my-score${compact ? " compact" : ""}"><span>Your score</span><strong>${me ? me.score : 0}</strong></div>`;
+}
+
 function buildFlip(st) {
   const host = mode === "host";
   const rows = st.standings
@@ -662,7 +669,7 @@ function buildFlip(st) {
       <h2 class="flip-title">RULES FLIP!</h2>
       <p class="flip-text">From now on you score by being <strong>RIGHT</strong>.<br>Wrong answers score nothing.</p>`;
   if (!host) {
-    return `<div class="flip">${text}<div class="standings">${rows}</div><p class="status">Watch the big screen…</p></div>`;
+    return `<div class="flip">${text}${myScoreCard(st)}<p class="status">Watch the big screen…</p></div>`;
   }
   const auto = st.settings.revealAdvanceSeconds > 0;
   return `<div class="flip flip-host">
@@ -727,7 +734,7 @@ function buildQuestion(st) {
     <p class="rule-hint">${hint}</p>
     <h2 class="question">${esc(q.q)}</h2>
     <div class="choices ${four ? "four" : "two"}" id="choices">${choices}</div>
-    ${host ? `<div id="answered" class="roster"></div>` : `<p class="status" id="status"></p>`}`;
+    ${host ? `<div id="answered" class="roster"></div>` : `<p class="status" id="status"></p>${myScoreCard(st, true)}`}`;
 }
 
 // Updates only what changes while a question is open, so a phone's tap is never
@@ -806,7 +813,7 @@ function buildReveal(st) {
     <h2 class="question">${esc(q.q)}</h2>
     <div class="play-grid">
       <div class="choices ${four ? "four" : "two"}">${choices}</div>
-      <div><div class="results${st.standings.length > 8 ? " dense" : ""}${hush ? " hushed" : ""}">${hush ? `<p class="hush-note">Standings are hidden until the podium</p>` : ""}${rows}</div></div>
+      <div>${host ? `<div class="results${st.standings.length > 8 ? " dense" : ""}${hush ? " hushed" : ""}">${hush ? `<p class="hush-note">Standings are hidden until the podium</p>` : ""}${rows}</div>` : myScoreCard(st)}</div>
     </div>
     ${next}`;
 }
@@ -851,7 +858,7 @@ function renderOver(st) {
       return;
     }
     $("screen-over").innerHTML = `<h2 class="winner">${title}</h2>
-      <div class="standings">${rows}</div>
+      ${myScoreCard(st)}
       <p class="status">Waiting for the host…</p><div class="lobby-actions"><button class="btn" id="leave-btn">Leave room</button></div>`;
   };
   const steps = top > 0 ? podiumSteps(st) : [];

@@ -289,3 +289,9 @@ body.is-host .win-host.win-wait { grid-template-columns: minmax(0, 1fr) minmax(0
 body.is-host .win-host.win-wait .flip-side { opacity: 0; pointer-events: none; overflow: hidden; }
 body.is-host .win-host.win-wait .flip-video { max-width: calc((100vh - 6rem) * 16 / 9); margin: 0 auto; }
 @media (prefers-reduced-motion: reduce) { body.is-host .win-host, body.is-host .win-host .flip-side { transition: none; } }
+
+.my-score { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; justify-items: center; gap: 2px; }
+.my-score span { color: var(--muted); font-weight: 800; letter-spacing: .1em; text-transform: uppercase; font-size: .8rem; }
+.my-score strong { font-size: 2.6rem; font-weight: 900; color: var(--gold); font-variant-numeric: tabular-nums; }
+.my-score.compact { grid-auto-flow: column; justify-content: center; align-items: baseline; gap: 12px; padding: 10px 16px; }
+.my-score.compact strong { font-size: 1.6rem; }
