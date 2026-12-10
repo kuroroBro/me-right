@@ -610,6 +610,7 @@ function syncSoundButton(v) {
   if (b) b.textContent = v.muted ? "Sound off · turn on" : "Sound on";
   videoScreen().classList.toggle("flip-muted", v.muted); // shows the big "Tap for sound" button over the video
 }
+let revealScoresTimer = null;
 function setupFlipVideo() {
   const slot = document.querySelector(".video-slot");
   if (!slot) return;
@@ -617,9 +618,22 @@ function setupFlipVideo() {
   slot.appendChild(v);
   const screen = videoScreen();
   const nameEl = document.querySelector(".win-name"); // winner video: the name appears with the reveal
-  v.ontimeupdate = nameEl ? () => nameEl.classList.toggle("on", v.currentTime >= 3.2) : null;
-  v.onended = () => { screen.classList.add("flip-ended"); nativeReport(); };
-  v.onerror = () => screen.classList.add("flip-ended", "flip-novideo");
+  // Winner screen: the title and scoreboard stay hidden until the name has been announced (3.2 s into the video).
+  const winHost = document.querySelector(".win-host.win-wait");
+  let announced = false;
+  const reveal = () => { if (winHost) winHost.classList.remove("win-wait"); };
+  clearTimeout(revealScoresTimer);
+  if (winHost) revealScoresTimer = setTimeout(reveal, 9000); // never leave them hidden if the video cannot play
+  v.ontimeupdate = nameEl
+    ? () => {
+        const on = v.currentTime >= 3.2;
+        nameEl.classList.toggle("on", on);
+        if (on && !announced) { announced = true; sound.finale(); }
+        if (v.currentTime >= 5.4) reveal();
+      }
+    : null;
+  v.onended = () => { screen.classList.add("flip-ended"); reveal(); nativeReport(); };
+  v.onerror = () => { screen.classList.add("flip-ended", "flip-novideo"); reveal(); };
   v.muted = false;
   v.volume = 1;
   v.src = slot.dataset.src;
@@ -781,6 +795,7 @@ function buildReveal(st) {
     }
   }
   const last = st.qIndex + 1 >= st.total;
+  const hush = st.qIndex + 2 >= st.total; // the last two questions: names and scores are blurred so the podium stays a surprise
   const next = host
     ? st.settings.revealAdvanceSeconds > 0
       ? `<p class="muted" style="text-align:center">Next question in ${st.settings.revealAdvanceSeconds}s…</p>`
@@ -791,7 +806,7 @@ function buildReveal(st) {
     <h2 class="question">${esc(q.q)}</h2>
     <div class="play-grid">
       <div class="choices ${four ? "four" : "two"}">${choices}</div>
-      <div><div class="results${st.standings.length > 8 ? " dense" : ""}">${rows}</div></div>
+      <div><div class="results${st.standings.length > 8 ? " dense" : ""}${hush ? " hushed" : ""}">${hush ? `<p class="hush-note">Standings are hidden until the podium</p>` : ""}${rows}</div></div>
     </div>
     ${next}`;
 }
@@ -821,7 +836,7 @@ function renderOver(st) {
     if (host) {
       const small = winners.map((w) => w.name).join(" & ").length > 14 ? " small" : "";
       $("screen-over").classList.remove("flip-ended", "flip-novideo", "flip-muted");
-      $("screen-over").innerHTML = `<div class="flip flip-host win-host">
+      $("screen-over").innerHTML = `<div class="flip flip-host win-host${top > 0 ? " win-wait" : ""}">
         <div class="flip-video"><div class="video-slot" data-src="video/win.mp4"></div>
           ${top > 0 ? `<div class="win-name${small}">${winnerNames}</div>` : ""}
           <button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
@@ -846,9 +861,11 @@ function renderOver(st) {
 
 // ---------- Podium reveal: third place, then second, then the winner video ----------
 
-const PODIUM_STEP_MS = 4200;
+const PODIUM_STEP_MS = 6200; // the roll builds for 3 s, then the name lands and gets its applause
+const PODIUM_REVEAL_MS = 3000;
 let podiumTimer = null;
 function clearPodium() {
+  clearTimeout(revealTimer);
   clearTimeout(podiumTimer);
   podiumTimer = null;
 }
@@ -865,6 +882,7 @@ function podiumSteps(st) {
   }
   return out;
 }
+let revealTimer = null;
 function playPodium(steps, finish, host) {
   clearPodium();
   const el = $("screen-over");
@@ -876,15 +894,24 @@ function playPodium(steps, finish, host) {
       return;
     }
     const s = steps[i++];
+    if (host) sound.podiumRoll();
     el.innerHTML = `<div class="podium-step" data-rank="${s.rank}">
         <p class="podium-kicker">And in ${ORD[s.rank].toLowerCase()} place…</p>
-        <div class="podium-card"><span class="podium-rank">${s.rank}</span><span class="podium-name">${esc(s.names)}</span><span class="podium-score">${s.score} pts</span></div>
+        <div class="podium-card hidden-card"><span class="podium-rank">${s.rank}</span><span class="podium-name">${esc(s.names)}</span><span class="podium-score">${s.score} pts</span></div>
         <button class="btn btn-small podium-skip" id="podium-skip">${host ? "Skip reveal" : "Skip"}</button>
       </div>`;
     $("podium-skip").addEventListener("click", () => {
+      clearTimeout(revealTimer);
       i = steps.length;
       showStep();
     });
+    // Hold the name back while the drum roll builds, then reveal it with the applause.
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => {
+      const card = el.querySelector(".podium-card");
+      if (card) card.classList.remove("hidden-card");
+      if (host) sound.podiumHit(s.rank);
+    }, PODIUM_REVEAL_MS);
     podiumTimer = setTimeout(showStep, PODIUM_STEP_MS);
   };
   showStep();

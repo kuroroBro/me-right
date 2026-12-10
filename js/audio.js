@@ -125,13 +125,24 @@ export function scene(phase) {
   if (phase === "reveal" && was === "question") {
     stopRoll();
     play("reveal-clap", 0.9);
-  } else if (phase === "over" && was !== "over" && was !== null) {
-    stopRoll();
-    play("finale", 0.9);
   } else if (phase !== "question") {
     stopRoll();
   }
   apply();
+}
+
+// The end-of-game podium: a drum roll while the place is announced, applause when the name appears, and a
+// fanfare with the winner. (Each plays only on the host, whose sounds are unlocked.)
+export function podiumRoll() {
+  play("drumroll", 0.85);
+}
+export function podiumHit(place) {
+  const el = sfx.drumroll;
+  if (el && !el.paused) el.pause();
+  play("reveal-clap", place === 2 ? 1 : 0.85);
+}
+export function finale() {
+  play("finale", 0.95);
 }
 
 // A new player appears in the lobby.

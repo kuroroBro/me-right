@@ -203,7 +203,7 @@ body.is-host .flip-host { display: flex; flex-direction: column; align-items: ce
 /* Podium reveal before the winner: 3rd, then 2nd */
 .podium-step { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; min-height: 60vh; text-align: center; }
 .podium-kicker { margin: 0; font-size: clamp(1.4rem, 4vw, 2.4rem); font-weight: 800; color: var(--muted); letter-spacing: .04em; animation: podium-fade .5s both; }
-.podium-card { display: grid; justify-items: center; gap: 6px; padding: 22px 40px; border-radius: 22px; background: linear-gradient(180deg, #3a2a66, #271c47); border: 3px solid var(--gold); box-shadow: 0 10px 40px rgba(0,0,0,.45); animation: podium-pop .55s 1.1s cubic-bezier(.2,1.5,.4,1) both; }
+.podium-card { display: grid; justify-items: center; gap: 6px; padding: 22px 40px; border-radius: 22px; background: linear-gradient(180deg, #3a2a66, #271c47); border: 3px solid var(--gold); box-shadow: 0 10px 40px rgba(0,0,0,.45); animation: podium-pop .55s cubic-bezier(.2,1.5,.4,1) both; }
 .podium-rank { font-size: clamp(3rem, 9vw, 5.5rem); font-weight: 900; line-height: 1; color: var(--gold); }
 .podium-name { font-size: clamp(1.8rem, 6vw, 3.6rem); font-weight: 900; overflow-wrap: anywhere; }
 .podium-score { font-size: clamp(1.1rem, 3vw, 1.8rem); color: var(--muted); font-weight: 700; }
@@ -274,3 +274,18 @@ body.is-host .crowd-name { font-size: 1.25rem; padding: 4px 16px; }
 }
 
 body.is-host .flip-host .flip-title { font-size: clamp(2.2rem, 4vw, 4rem); line-height: 1.05; }
+
+.podium-card.hidden-card { visibility: hidden; animation: none; }
+
+/* Last two questions: the leaderboard still moves, but names and scores are unreadable. */
+.results.hushed .nm, .results.hushed .tot, .results.hushed .pts { filter: blur(9px); }
+.results.hushed .nm small { display: none; }
+.hush-note { margin: 2px 0 6px; text-align: center; font-weight: 800; font-size: .85rem; letter-spacing: .06em; text-transform: uppercase; color: var(--gold); }
+
+/* Winner screen: the video sits centred and big until the name lands, then the title and scoreboard slide in. */
+body.is-host .win-host { transition: grid-template-columns 0.8s ease, gap 0.8s ease; }
+body.is-host .win-host .flip-side { transition: opacity 0.7s ease 0.25s; }
+body.is-host .win-host.win-wait { grid-template-columns: minmax(0, 1fr) minmax(0, 0fr); gap: 0; }
+body.is-host .win-host.win-wait .flip-side { opacity: 0; pointer-events: none; overflow: hidden; }
+body.is-host .win-host.win-wait .flip-video { max-width: calc((100vh - 6rem) * 16 / 9); margin: 0 auto; }
+@media (prefers-reduced-motion: reduce) { body.is-host .win-host, body.is-host .win-host .flip-side { transition: none; } }
