@@ -321,7 +321,7 @@ test("a seeded full game with the real deck builder stays consistent", () => {
     t += 1000;
     g.advanceQuestion(r, t);
   }
-  assert.equal(r.deck.length, 4); // 5 in the pool, trimmed to an even deck
+  assert.equal(r.mainCount, 4); // 5 in the pool, trimmed to an even deck; the spare one becomes the rapid round
   assert.ok(r.players.every((p) => p.score >= 0));
   assert.ok(r.winnerIds.length >= 1);
 });
@@ -448,4 +448,120 @@ test("replaying the rules video restarts the auto-pace timer", () => {
   assert.equal(g.tickRoom(auto, T0 + 40000 + g.INTRO_AUTO_MS), true);
   assert.equal(auto.phase, "question");
   assert.match(g.holdVideoPhase(auto, T0 + 1).error, /No rules video/);
+});
+
+// ---------- vote + rapid-fire final round ----------
+
+const BIG = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({ ...B, q: `b${i}` }));
+function atVote(opts = {}) {
+  const r = room({ questionCount: 4, timerSeconds: 10, ...opts });
+  begin(r, BIG, T0, noFlip);
+  let t = T0;
+  while (r.phase !== "vote") {
+    if (r.phase === "question") {
+      g.submitAnswer(r, "p1", r.qIndex < 2 ? 1 : 0, t + 100); // p1 scores in both halves
+      g.tickRoom(r, t + 11_000);
+    } else g.advanceQuestion(r, t);
+    t += 12_000;
+  }
+  return { r, t };
+}
+
+test("after the last question the players vote on a final round", () => {
+  const { r } = atVote();
+  assert.equal(r.phase, "vote");
+  assert.equal(r.mainCount, 4);
+  assert.equal(r.rapidDeck.length, g.RAPID_COUNT);
+  assert.equal(g.toPublicState(r, "p1", 0).standings, null);
+  assert.ok(g.toPublicState(r, "p1", 0).vote.deadline);
+});
+
+test("a strict majority of No skips the final round; a tie plays", () => {
+  let { r, t } = atVote();
+  g.castVote(r, "p1", false); g.castVote(r, "p2", false);
+  g.tickRoom(r, t); // p3 has not voted yet and time is not up
+  assert.equal(r.phase, "over", "2 of 3 said no");
+  ({ r, t } = atVote());
+  g.castVote(r, "p1", false); g.castVote(r, "p2", true); g.castVote(r, "p3", true);
+  g.tickRoom(r, t);
+  assert.equal(r.phase, "final");
+  ({ r, t } = atVote({}));
+  g.castVote(r, "p1", false); g.castVote(r, "p2", false);
+  g.tickRoom(r, t);
+  const done = r.phase === "over";
+  assert.ok(done);
+});
+
+test("not voting counts as yes once the vote timer ends", () => {
+  const { r } = atVote();
+  g.castVote(r, "p1", false);
+  const v = r.voteStartedAt;
+  g.tickRoom(r, v + g.VOTE_MS - 1);
+  assert.equal(r.phase, "vote");
+  g.tickRoom(r, v + g.VOTE_MS);
+  assert.equal(r.phase, "final");
+  assert.equal(r.voteResult.play, true);
+  assert.equal(g.castVote(r, "p1", false).error, "No vote is open");
+});
+
+test("rapid questions are short, never repeat, and pay for right answers plus speed", () => {
+  const { r, t } = atVote();
+  const asked = r.deck.slice(0, 4).map((q) => q.q);
+  g.resolveVote(r, t);
+  g.tickRoom(r, t + g.FINAL_CARD_MS);
+  assert.equal(r.phase, "question");
+  assert.equal(r.rapid, true);
+  assert.equal(g.timerOf(r), g.RAPID_SECONDS);
+  assert.equal(g.toPublicState(r, "p1", 0).mode, "rapid");
+  assert.ok(r.deck.slice(4).every((q) => !asked.includes(q.q)));
+  const before = r.players.map((p) => p.score);
+  g.submitAnswer(r, "p1", r.deck[r.qIndex].correctIndex, r.questionStartedAt); // instant and right
+  g.submitAnswer(r, "p2", 1 - r.deck[r.qIndex].correctIndex, r.questionStartedAt); // wrong
+  g.tickRoom(r, r.questionStartedAt + g.RAPID_SECONDS * 1000);
+  assert.equal(r.phase, "reveal");
+  assert.equal(r.players[0].score - before[0], g.RAPID_BASE + g.RAPID_SPEED);
+  assert.equal(r.players[1].score, before[1]);
+  const t2 = r.revealStartedAt;
+  g.tickRoom(r, t2 + g.RAPID_REVEAL_MS); // the rapid reveal moves on by itself
+  assert.equal(r.phase, "question");
+});
+
+test("rapid round ends in the podium, and a new winner is flagged as dethroning the old leader", () => {
+  const { r, t } = atVote();
+  const leader = [...r.leadersBefore];
+  assert.deepEqual(leader, ["p1"]);
+  r.players[0].score = 300; // the old leader is only narrowly ahead
+  g.resolveVote(r, t);
+  let now = t;
+  while (r.phase !== "over") {
+    if (r.phase === "final") g.advanceQuestion(r, now);
+    else if (r.phase === "question") {
+      g.submitAnswer(r, "p2", r.deck[r.qIndex].correctIndex, r.questionStartedAt); // p2 wins every rapid question
+      g.tickRoom(r, now + 9000);
+    } else g.advanceQuestion(r, now);
+    now += 10_000;
+  }
+  assert.deepEqual(r.winnerIds, ["p2"]);
+  assert.equal(r.dethroned, true);
+  const st = g.toPublicState(r, null, now);
+  assert.deepEqual(st.leadersBefore, ["p1"]);
+  assert.equal(st.rapidPlayed, true);
+});
+
+test("a leader who stays on top is not dethroned, and play again clears the final round", () => {
+  const { r, t } = atVote();
+  g.resolveVote(r, t);
+  let now = t;
+  while (r.phase !== "over") {
+    if (r.phase === "question") {
+      g.submitAnswer(r, "p1", r.deck[r.qIndex].correctIndex, now);
+      g.tickRoom(r, now + 9000);
+    } else g.advanceQuestion(r, now);
+    now += 10_000;
+  }
+  assert.equal(r.dethroned, false);
+  assert.equal(g.toPublicState(r, null, now).leadersBefore, null);
+  g.playAgain(r);
+  assert.equal(r.rapid, false);
+  assert.equal(r.mainCount, 0);
 });

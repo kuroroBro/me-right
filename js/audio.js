@@ -119,7 +119,7 @@ function stopRoll() {
 export function scene(phase) {
   const was = prevPhase;
   prevPhase = phase;
-  want = phase === "lobby" ? "lobby" : phase === "question" || phase === "reveal" ? "game" : null;
+  want = phase === "lobby" ? "lobby" : phase === "question" || phase === "reveal" || phase === "vote" || phase === "final" ? "game" : null;
   if (phase !== "question") lastTick = null;
   if (phase === "question" && was !== "question") rolled = false;
   if (phase === "reveal" && was === "question") {

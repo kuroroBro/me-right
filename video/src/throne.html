@@ -1,0 +1,82 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+:root{--bg:#14081f;--card:#281645;--line:#3b2461;--text:#f6efff;--muted:#b7a6d6;--pink:#ff3d7f;--gold:#ffd23f;--cyan:#35e0d3}
+*{box-sizing:border-box;margin:0}
+html,body{width:1920px;height:1080px;overflow:hidden;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+#stage{position:relative;width:1920px;height:1080px;background:radial-gradient(1500px 900px at 50% 20%,#3a1a66 0%,transparent 65%),var(--bg);overflow:hidden}
+#world{position:absolute;inset:0}
+.block{position:absolute;background:linear-gradient(180deg,#3b2461,#281645);border:4px solid #4d3180;border-radius:14px 14px 0 0;display:grid;place-items:start center;padding-top:20px;font-size:110px;font-weight:900;color:#8a6bd1}
+.block.one{background:linear-gradient(180deg,var(--gold),#b98a12);border-color:#ffe48a;color:#3b2a00}
+#floor{position:absolute;left:0;right:0;top:900px;bottom:0;background:linear-gradient(180deg,#1f1032,#0d0518)}
+#spot{position:absolute;left:560px;top:0;width:800px;height:900px;background:linear-gradient(180deg,#ffffff30,transparent 85%);clip-path:polygon(40% 0,60% 0,100% 100%,0 100%);opacity:.55}
+#banner{position:absolute;left:0;right:0;top:90px;text-align:center;font-weight:900;font-size:130px;letter-spacing:-.02em;color:var(--gold);text-shadow:0 0 60px #ffd23f88;opacity:0}
+#conf{position:absolute;inset:0}
+svg{position:absolute;inset:0;overflow:visible}
+</style></head><body><div id="stage"><div id="world">
+<div id="spot"></div><div id="floor"></div>
+<div class="block" id="b2" style="left:440px;top:740px;width:340px;height:160px">2</div>
+<div class="block one" id="b1" style="left:780px;top:640px;width:360px;height:260px">1</div>
+<div class="block" id="b3" style="left:1140px;top:800px;width:320px;height:100px">3</div>
+<svg id="fig" width="1920" height="1080" viewBox="0 0 1920 1080"></svg><div id="conf"></div>
+</div><div id="banner">THE THRONE SHAKES!</div></div>
+<script>
+const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+const seg=(t,a,b)=>clamp((t-a)/(b-a));
+const eo=p=>1-Math.pow(1-p,3), ei=p=>p*p*p, eio=p=>p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;
+const back=p=>{const c=1.9,d=c+1;return 1+d*Math.pow(p-1,3)+c*Math.pow(p-1,2)};
+const lerp=(a,b,p)=>a+(b-a)*p;
+const rad=d=>d*Math.PI/180;
+// A stick figure standing with feet at (x,y). Angles are degrees from straight down (positive = to the right).
+function fig({x,y,s=1,color,aL=20,aR=-20,lL=8,lR=-8,lean=0,sad=false,crown=null,squash=1}){
+  const H=1*s, neck=-190*H*squash, hip=-100*H*squash, sh=-172*H*squash, head=-228*H*squash;
+  const P=(ox,oy,len,ang)=>[ox+Math.sin(rad(ang))*len, oy+Math.cos(rad(ang))*len];
+  const [ax1,ay1]=P(0,sh,95*H,aL), [ax2,ay2]=P(0,sh,95*H,aR);
+  const [lx1,ly1]=P(0,hip,100*H*squash,lL), [lx2,ly2]=P(0,hip,100*H*squash,lR);
+  const mouth=sad?`<path d="M${-14*H},${head+16*H} Q0,${head+4*H} ${14*H},${head+16*H}" fill="none" stroke="#14081f" stroke-width="${5*H}" stroke-linecap="round"/>`:`<path d="M${-16*H},${head+8*H} Q0,${head+30*H} ${16*H},${head+8*H}" fill="none" stroke="#14081f" stroke-width="${5*H}" stroke-linecap="round"/>`;
+  const eyes=`<circle cx="${-12*H}" cy="${head-6*H}" r="${4.5*H}" fill="#14081f"/><circle cx="${12*H}" cy="${head-6*H}" r="${4.5*H}" fill="#14081f"/>`;
+  const crownSvg=crown?`<g transform="translate(${crown.x},${crown.y}) rotate(${crown.r||0})"><path d="M-30,0 L-34,-34 L-16,-14 L0,-42 L16,-14 L34,-34 L30,0 Z" fill="#ffd23f" stroke="#b98a12" stroke-width="4" stroke-linejoin="round"/></g>`:"";
+  return `<g transform="translate(${x},${y}) rotate(${lean})" stroke="${color}" stroke-width="${15*H}" stroke-linecap="round" fill="none">
+    <line x1="0" y1="${neck}" x2="0" y2="${hip}"/><line x1="0" y1="${sh}" x2="${ax1}" y2="${ay1}"/><line x1="0" y1="${sh}" x2="${ax2}" y2="${ay2}"/>
+    <line x1="0" y1="${hip}" x2="${lx1}" y2="${ly1}"/><line x1="0" y1="${hip}" x2="${lx2}" y2="${ly2}"/>
+    <circle cx="0" cy="${head}" r="${40*H}" fill="${color}" stroke="none"/>${eyes.replace(/#14081f/g,"#14081f")}${mouth}
+    <g stroke="none">${crown?`<g transform="translate(0,${head-34*H}) scale(${H})">${crownSvg.replace(/translate\([^)]*\) rotate\([^)]*\)/,'translate(0,0)')}</g>`:""}</g></g>`;
+}
+function crownAt(x,y,r){return `<g transform="translate(${x},${y}) rotate(${r})"><path d="M-30,0 L-34,-34 L-16,-14 L0,-42 L16,-14 L34,-34 L30,0 Z" fill="#ffd23f" stroke="#b98a12" stroke-width="4" stroke-linejoin="round"/></g>`}
+const OLD="#ff3d7f", NEW="#35e0d3";
+const world=document.getElementById('world'), svg=document.getElementById('fig'), banner=document.getElementById('banner'), conf=document.getElementById('conf');
+const COLORS=["#ff3d7f","#ffd23f","#35e0d3","#9b7bff","#ff7a59"];
+const rnd=(i)=>{const x=Math.sin(i*127.1+311.7)*43758.5453;return x-Math.floor(x)};
+window.render=(t)=>{
+  // camera shake while the throne rumbles
+  const sk=seg(t,2.0,3.4)*(1-seg(t,3.2,3.4)); world.style.transform=`translate(${Math.sin(t*90)*14*sk}px,${Math.cos(t*70)*9*sk}px)`;
+  banner.style.opacity=eo(seg(t,2.1,2.5))*(1-seg(t,3.5,3.9)); banner.style.transform=`scale(${1+0.25*(1-eo(seg(t,2.1,2.5)))})`;
+  document.getElementById('spot').style.opacity=.55*(1-seg(t,2.0,3.0)*.6)+0.35*seg(t,5,5.5);
+  let out="";
+  // ---- the old leader: stands on 1, arms up; gets knocked off at 3.2 and slumps down to the 2nd step
+  let ox=960, oy=640, oa=[150,-150], ol=[10,-10], olean=0, osad=false, osq=1;
+  const cheer=Math.sin(t*7)*14;
+  if(t<3.0){ oa=[135+cheer,-135-cheer]; oy=640-Math.abs(Math.sin(t*5))*22; }
+  else { const k=seg(t,3.0,4.3); ox=lerp(960,610,eio(k)); oy=lerp(640,740,eio(k))-Math.sin(k*Math.PI)*120; olean=lerp(0,-26,seg(t,3.0,3.6))*(1-seg(t,4.3,5)) ; osad=true; oa=[lerp(135,20,seg(t,3.0,3.6)),lerp(-135,-20,seg(t,3.0,3.6))]; ol=[lerp(10,30,k)-Math.sin(t*14)*10*k*(1-k)*4, -10]; }
+  if(t>4.6){ oa=[20,-20-Math.abs(Math.sin(t*6))*40*seg(t,5.4,6)]; olean=0; }
+  // the crown: on his head, then flies off when he is knocked
+  let crownOld=null;
+  if(t<3.0) crownOld={x:0,y:0};
+  // ---- the new winner runs in from the right, climbs, and takes the crown
+  let nx=2150, ny=900, na=[30,-30], nl=[20,-20], nlean=0, nsq=1, ncrown=null, show=t>=1.6;
+  if(t>=1.6&&t<3.0){ const k=seg(t,1.6,3.0); nx=lerp(2150,1380,eo(k)); const run=Math.sin(t*20); nl=[35*run,-35*run]; na=[-40*run,40*run]; nlean=-10; ny=900-Math.abs(run)*10; }
+  else if(t>=3.0&&t<4.4){ nx=1380-eio(seg(t,3.0,3.8))*300; ny=900; nl=[10,-10]; na=[40,-40]; nlean=-6; if(t>3.8){ const k=seg(t,3.8,4.4); nx=lerp(1080,960,eo(k)); ny=lerp(900,640,eo(k))-Math.sin(k*Math.PI)*150; na=[140,-140]; nl=[25,-25]; nlean=0; } }
+  else if(t>=4.4){ nx=960; ny=640-Math.abs(Math.sin((t-4.4)*6))*26*(t>5.2?1:0); na=[138+Math.sin(t*8)*14,-138-Math.sin(t*8)*14]; nl=[12,-12]; }
+  // the knocked-off crown tumbles to the floor, then lands on the new winner
+  let flyCrown="";
+  if(t>=3.0&&t<4.7){ const k=seg(t,3.0,4.7); const px=lerp(960,lerp(780,960,eio(seg(t,3.6,4.7))),0); flyCrown=crownAt(lerp(960,1000,k)+Math.sin(k*9)*40*(1-k), lerp(430,(k<.6?860:640-228-40),k) - Math.sin(k*Math.PI)*260*(k<.6?1:0), t*420); }
+  const ncrownNow = t>=4.7;
+  out+=fig({x:ox,y:oy,color:OLD,aL:oa[0],aR:oa[1],lL:ol[0],lR:ol[1],lean:olean,sad:osad,crown:crownOld});
+  if(show) out+=fig({x:nx,y:ny,color:NEW,aL:na[0],aR:na[1],lL:nl[0],lR:nl[1],lean:nlean,crown:ncrownNow?{x:0,y:0}:null,sad:false});
+  out+=flyCrown;
+  svg.innerHTML=out;
+  // confetti once the new winner takes the top
+  let c="";
+  if(t>4.7){ const e=t-4.7; for(let i=0;i<90;i++){ const sx=960+(rnd(i)-.5)*300, vx=(rnd(i+9)-.5)*1300, vy=-(700+rnd(i+3)*700), g=1700; const x=sx+vx*e, y=420+vy*e+.5*g*e*e; if(y>1100) continue; c+=`<i style="position:absolute;left:${x}px;top:${y}px;width:${14+rnd(i+5)*16}px;height:${8+rnd(i+7)*10}px;background:${COLORS[i%5]};transform:rotate(${e*(200+rnd(i)*500)}deg);opacity:${1-seg(e,3,4.3)}"></i>`; } }
+  conf.innerHTML=c;
+};
+</script></body></html>

@@ -26,6 +26,14 @@ export const SCORING = {
   minSpeedFactor: 0.5, // speed factor at the buzzer; 1.0 for an instant answer
   roundTo: 5,
 };
+// Final round: after the last question the players vote on a rapid-fire bonus round.
+export const RAPID_COUNT = 5;
+export const RAPID_SECONDS = 8;
+export const RAPID_REVEAL_MS = 3500;
+export const RAPID_BASE = 100; // right answer; plus up to RAPID_SPEED more for speed
+export const RAPID_SPEED = 100;
+export const VOTE_MS = 10000;
+export const FINAL_CARD_MS = 4000;
 export const INTRO_AUTO_MS = 50000; // auto-pace mode only: how long the how-to-play video stays up (the video is ~43 s)
 export const FLIP_AUTO_MS = 30000; // auto-pace mode only: how long the rules-flip video/card stays up (the video is ~21 s)
 export const DEFAULT_SETTINGS = {
@@ -111,13 +119,21 @@ export function buildDeck(pool, { count = DEFAULT_SETTINGS.questionCount, mix = 
   return eligible.slice(0, n).map((e) => makeQuestion(e, rng));
 }
 
+// Rapid-fire questions: words first (two choices read fast), never one already asked this game.
+export function buildRapid(pool, asked, count = RAPID_COUNT, rng = Math.random) {
+  const used = new Set(asked.map((q) => q.q));
+  const fresh = shuffle(pool.filter((e) => !used.has(e.q)), rng);
+  const ordered = [...fresh.filter((e) => e.t === "b"), ...fresh.filter((e) => e.t !== "b")];
+  return ordered.slice(0, count).map((e) => makeQuestion(e, rng));
+}
+
 // ---------- Room ----------
 
 export function createRoom(code, settings = {}) {
   const s = sanitizeSettings(settings);
   return {
     code,
-    phase: "lobby", // lobby | intro | question | reveal | flip | over
+    phase: "lobby", // lobby | intro | question | reveal | flip | vote | final | over
     players: [],
     deck: [],
     qIndex: 0,
@@ -128,6 +144,15 @@ export function createRoom(code, settings = {}) {
     lastResult: null,
     winnerIds: null,
     answerSeq: 0,
+    mainCount: 0,
+    rapidDeck: [],
+    rapid: false,
+    votes: {},
+    voteStartedAt: null,
+    voteResult: null,
+    finalStartedAt: null,
+    leadersBefore: [],
+    dethroned: false,
     ...s,
   };
 }
@@ -216,8 +241,12 @@ export function currentQuestion(room) {
   return room.deck[room.qIndex] || null;
 }
 
+export function timerOf(room) {
+  return room.rapid ? RAPID_SECONDS : room.timerSeconds;
+}
+
 export function deadlineOf(room) {
-  return room.questionStartedAt === null ? null : room.questionStartedAt + room.timerSeconds * 1000;
+  return room.questionStartedAt === null ? null : room.questionStartedAt + timerOf(room) * 1000;
 }
 
 function resetAnswers(room) {
@@ -235,7 +264,9 @@ export function flipIndex(deckLength) {
   return half > 0 ? deckLength - half : null;
 }
 export function modeOf(room, index = room.qIndex) {
-  const f = flipIndex(room.deck.length);
+  const main = room.mainCount || room.deck.length;
+  if (room.rapid && index >= main) return "rapid";
+  const f = flipIndex(main);
   return f !== null && index >= f ? "right" : "wrong";
 }
 
@@ -245,6 +276,13 @@ export function startGame(room, pool, now, rng = Math.random) {
   const deck = buildDeck(pool, { count: room.questionCount, mix: room.mix }, rng);
   if (deck.length === 0) return { error: "No questions available for this mix" };
   room.deck = deck;
+  room.mainCount = deck.length;
+  room.rapidDeck = buildRapid(pool, deck, RAPID_COUNT, rng);
+  room.rapid = false;
+  room.votes = {};
+  room.voteResult = null;
+  room.leadersBefore = [];
+  room.dethroned = false;
   room.qIndex = 0;
   room.winnerIds = null;
   room.lastResult = null;
@@ -289,9 +327,9 @@ export function resolveQuestion(room, now) {
   if (room.phase !== "question") return { error: "No question is open" };
   const q = currentQuestion(room);
   const mode = modeOf(room);
-  const scores = (p) => p.choiceIndex !== null && (mode === "right" ? p.choiceIndex === q.correctIndex : p.choiceIndex !== q.correctIndex);
+  const scores = (p) => p.choiceIndex !== null && (mode === "wrong" ? p.choiceIndex !== q.correctIndex : p.choiceIndex === q.correctIndex);
   const scorers = room.players.filter(scores);
-  const first = scorers.length ? scorers.reduce((a, b) => (a.answerSeq < b.answerSeq ? a : b)) : null;
+  const first = scorers.length && mode !== "rapid" ? scorers.reduce((a, b) => (a.answerSeq < b.answerSeq ? a : b)) : null;
   const results = room.players.map((p) => {
     let status = "none";
     let points = 0;
@@ -299,8 +337,13 @@ export function resolveQuestion(room, now) {
     if (p.choiceIndex !== null) {
       status = p.choiceIndex === q.correctIndex ? "right" : "wrong";
       if (scores(p)) {
-        const base = mode === "right" ? q.rightBase : q.base[p.choiceIndex];
-        points = roundTo(base * speedFactor(elapsedMs, room.timerSeconds), SCORING.roundTo);
+        if (mode === "rapid") {
+          const left = Math.min(1, Math.max(0, (RAPID_SECONDS * 1000 - elapsedMs) / (RAPID_SECONDS * 1000)));
+          points = roundTo(RAPID_BASE + RAPID_SPEED * left, SCORING.roundTo);
+        } else {
+          const base = mode === "right" ? q.rightBase : q.base[p.choiceIndex];
+          points = roundTo(base * speedFactor(elapsedMs, room.timerSeconds), SCORING.roundTo);
+        }
         if (p === first) points += mode === "right" ? SCORING.firstRightBonus : SCORING.firstWrongBonus;
       }
     }
@@ -340,21 +383,73 @@ function openQuestion(room, now) {
   room.questionStartedAt = now;
 }
 
+function leadersOf(room) {
+  const top = standings(room);
+  return top.length && top[0].score > 0 ? top.filter((s) => s.rank === 1).map((s) => s.playerId) : [];
+}
+
+function finishGame(room) {
+  const top = standings(room);
+  room.winnerIds = top.filter((s) => s.rank === 1).map((s) => s.playerId);
+  room.dethroned = room.rapid && room.leadersBefore.length > 0 && !room.winnerIds.some((id) => room.leadersBefore.includes(id));
+  room.phase = "over";
+  return {};
+}
+
+// After the last question: should the table play the rapid-fire final round?
+function enterVote(room, now) {
+  room.leadersBefore = leadersOf(room);
+  room.votes = {};
+  room.voteResult = null;
+  room.voteStartedAt = now;
+  room.phase = "vote";
+  return {};
+}
+
+export function castVote(room, playerId, yes) {
+  if (room.phase !== "vote") return { error: "No vote is open" };
+  const player = getPlayer(room, playerId);
+  if (!player) return { error: "You are not in this room" };
+  room.votes[playerId] = yes === true;
+  return {};
+}
+
+export function voteTally(room) {
+  const live = connectedPlayers(room);
+  const yes = live.filter((p) => room.votes[p.id] === true).length;
+  const no = live.filter((p) => room.votes[p.id] === false).length;
+  return { yes, no, waiting: live.length - yes - no };
+}
+
+// Not voting counts as yes; a tie plays. Only a strict majority of No skips the final round.
+export function resolveVote(room, now) {
+  if (room.phase !== "vote") return { error: "No vote is open" };
+  const t = voteTally(room);
+  const play = t.no * 2 <= t.yes + t.no + t.waiting;
+  room.voteResult = { ...t, play };
+  if (!play) return finishGame(room);
+  room.deck = room.deck.concat(room.rapidDeck);
+  room.rapid = true;
+  room.qIndex = room.mainCount;
+  room.phase = "final";
+  room.finalStartedAt = now;
+  return {};
+}
+
 // reveal -> next question (or the "rules flip" card, or the end); flip -> the first flipped question.
 export function advanceQuestion(room, now) {
-  if (room.phase === "flip" || room.phase === "intro") {
+  if (room.phase === "flip" || room.phase === "intro" || room.phase === "final") {
     openQuestion(room, now);
     return {};
   }
+  if (room.phase === "vote") return resolveVote(room, now);
   if (room.phase !== "reveal") return { error: "Nothing to advance" };
   if (room.qIndex + 1 >= room.deck.length) {
-    const top = standings(room);
-    room.winnerIds = top.filter((s) => s.rank === 1).map((s) => s.playerId);
-    room.phase = "over";
-    return {};
+    if (!room.rapid && room.rapidDeck.length > 0) return enterVote(room, now);
+    return finishGame(room);
   }
   room.qIndex += 1;
-  if (room.qIndex === flipIndex(room.deck.length)) {
+  if (!room.rapid && room.qIndex === flipIndex(room.mainCount)) {
     room.phase = "flip";
     room.flipStartedAt = now;
     return {};
@@ -390,6 +485,22 @@ export function tickRoom(room, now) {
       advanceQuestion(room, now);
       return true;
     }
+  } else if (room.phase === "vote") {
+    const t = voteTally(room);
+    if (t.waiting === 0 || now - room.voteStartedAt >= VOTE_MS) {
+      resolveVote(room, now);
+      return true;
+    }
+  } else if (room.phase === "final") {
+    if (now - room.finalStartedAt >= FINAL_CARD_MS) {
+      advanceQuestion(room, now);
+      return true;
+    }
+  } else if (room.phase === "reveal" && room.rapid) {
+    if (now - room.revealStartedAt >= RAPID_REVEAL_MS) {
+      advanceQuestion(room, now);
+      return true;
+    }
   } else if (room.phase === "reveal" && room.revealAdvanceSeconds > 0) {
     if (now - room.revealStartedAt >= room.revealAdvanceSeconds * 1000) {
       advanceQuestion(room, now);
@@ -405,6 +516,13 @@ export function playAgain(room) {
   for (const p of room.players) p.score = 0;
   resetAnswers(room);
   room.deck = [];
+  room.mainCount = 0;
+  room.rapidDeck = [];
+  room.rapid = false;
+  room.votes = {};
+  room.voteResult = null;
+  room.leadersBefore = [];
+  room.dethroned = false;
   room.qIndex = 0;
   room.questionStartedAt = null;
   room.revealStartedAt = null;
@@ -438,9 +556,13 @@ export function toPublicState(room, viewerId, now) {
       you: p.id === viewerId,
     })),
     qIndex: room.qIndex,
-    total: room.deck.length,
+    total: room.mainCount || room.deck.length,
+    timerSeconds: timerOf(room),
+    rapid: room.rapid ? { index: Math.max(0, room.qIndex - room.mainCount), count: room.deck.length - room.mainCount } : null,
+    vote: null,
+    leadersBefore: null,
     mode: room.phase === "lobby" || room.phase === "over" ? null : modeOf(room),
-    flipAt: flipIndex(room.deck.length),
+    flipAt: flipIndex(room.mainCount || room.deck.length),
     question: null,
     deadline: null,
     myChoice: null,
@@ -448,7 +570,7 @@ export function toPublicState(room, viewerId, now) {
     standings: null,
     winnerIds: null,
   };
-  if (q && room.phase !== "lobby" && room.phase !== "flip" && room.phase !== "intro") {
+  if (q && room.phase !== "lobby" && room.phase !== "flip" && room.phase !== "intro" && room.phase !== "vote" && room.phase !== "final") {
     state.question = { type: q.type, c: q.c, q: q.q, choices: q.choices };
     if (room.phase === "question") state.deadline = deadlineOf(room);
     const me = viewerId ? getPlayer(room, viewerId) : null;
@@ -461,6 +583,15 @@ export function toPublicState(room, viewerId, now) {
     }
   }
   if (revealed || room.phase === "flip") state.standings = standings(room);
-  if (room.phase === "over") state.winnerIds = room.winnerIds;
+  if (room.phase === "vote" || room.phase === "final") {
+    const mine = viewerId && room.votes[viewerId] !== undefined ? room.votes[viewerId] : null;
+    state.vote = { ...voteTally(room), mine, deadline: room.voteStartedAt === null ? null : room.voteStartedAt + VOTE_MS, result: room.voteResult };
+    if (room.phase === "vote") state.standings = null;
+  }
+  if (room.phase === "over") {
+    state.winnerIds = room.winnerIds;
+    state.rapidPlayed = room.rapid;
+    if (room.dethroned) state.leadersBefore = room.leadersBefore;
+  }
   return state;
 }

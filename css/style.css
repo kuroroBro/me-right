@@ -295,3 +295,68 @@ body.is-host .win-host.win-wait .flip-video { max-width: calc((100vh - 6rem) * 1
 .my-score strong { font-size: 2.6rem; font-weight: 900; color: var(--gold); font-variant-numeric: tabular-nums; }
 .my-score.compact { grid-auto-flow: column; justify-content: center; align-items: baseline; gap: 12px; padding: 10px 16px; }
 .my-score.compact strong { font-size: 1.6rem; }
+
+/* ---- vote + final round ---- */
+.mode.rapid { color: var(--cyan, #35e0d0); border-color: var(--cyan, #35e0d0); }
+.vote { display: grid; gap: 14px; justify-items: center; text-align: center; padding: 18px 0; }
+.vote-kicker { color: var(--muted); font-weight: 800; letter-spacing: .12em; text-transform: uppercase; font-size: .85rem; margin: 0; }
+.vote-title { margin: 0; font-size: 2.2rem; font-weight: 900; line-height: 1.1; text-wrap: balance; }
+.vote-title span { color: var(--gold); }
+.final-title span { font-size: 1.15em; background: linear-gradient(90deg, var(--pink), var(--gold)); -webkit-background-clip: text; background-clip: text; color: transparent; animation: finalPulse 1s ease-in-out infinite alternate; }
+@keyframes finalPulse { from { transform: scale(1); } to { transform: scale(1.06); } }
+.vote-info { color: var(--text); opacity: .85; margin: 0; max-width: 34rem; }
+.vote-buttons { display: grid; gap: 10px; width: 100%; max-width: 22rem; }
+.vote-buttons .btn.picked { outline: 4px solid var(--gold); transform: scale(1.03); }
+.vote-bars { display: flex; align-items: center; justify-content: center; gap: 2.5rem; margin: 10px 0 4px; }
+.vote-bar { display: grid; justify-items: center; min-width: 9rem; padding: 14px 22px; border-radius: 18px; border: 3px solid var(--line); background: var(--card); }
+.vote-bar b { font-size: 4.2rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.vote-bar span { font-weight: 900; letter-spacing: .12em; text-transform: uppercase; }
+.vote-bar.yes { border-color: var(--gold); } .vote-bar.yes b { color: var(--gold); }
+.vote-bar.no { border-color: var(--pink); } .vote-bar.no b { color: var(--pink); }
+.vote-secs { font-size: 3rem; font-weight: 900; color: var(--muted); min-width: 3.5rem; font-variant-numeric: tabular-nums; }
+.vote-host { max-width: 56rem; margin: 0 auto; }
+.vote-host .vote-title { font-size: 3.6rem; }
+.vote-host .timer { width: 100%; max-width: 38rem; }
+.vote-note { font-size: .95rem; }
+
+/* ---- dethroning: the old leader steps down, the new winner takes the throne ---- */
+.throne-scene { display: grid; justify-items: center; gap: 18px; padding: 24px 12px; text-align: center; }
+.throne-scene .podium-kicker { min-height: 2.6em; max-width: 38rem; }
+.throne-stage { position: relative; width: min(30rem, 92vw); height: 17rem; }
+.throne-base { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); width: 15rem; height: 4.2rem; border-radius: 14px 14px 0 0; background: linear-gradient(180deg, var(--gold), #b98a12); display: grid; place-items: center; box-shadow: 0 0 40px rgba(255, 210, 63, .35); }
+.throne-base span { font-size: 2.6rem; font-weight: 900; color: #3b2a00; }
+.throne-card { position: absolute; left: 50%; bottom: 4.2rem; width: 14rem; margin-left: -7rem; padding: 14px 10px; display: grid; justify-items: center; gap: 4px; border-radius: 18px; background: var(--card); border: 3px solid var(--gold); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+.throne-card .crown { font-size: 2.4rem; line-height: 1; }
+.throne-card .podium-name { font-size: 1.5rem; font-weight: 900; overflow-wrap: anywhere; }
+.throne-card .podium-score { color: var(--gold); font-weight: 800; }
+.throne-card.old { transition: transform 1.3s cubic-bezier(.5, 0, .9, .4), opacity 1.3s ease, filter 1.3s ease; }
+.throne-card.old.down { transform: translate(-135%, 3.2rem) rotate(-16deg); opacity: .5; filter: grayscale(1); }
+.throne-card.old.down .crown { opacity: 0; transition: opacity .4s; }
+.throne-card.new { transition: transform 1s cubic-bezier(.2, 1.5, .4, 1), opacity .5s ease; z-index: 2; box-shadow: 0 0 50px rgba(255, 210, 63, .6), 0 10px 30px rgba(0, 0, 0, .45); }
+.throne-card.new.below { transform: translateY(14rem); opacity: 0; }
+.throne-card.new.up { transform: translateY(0); opacity: 1; animation: throneWobble .9s .9s ease-out; }
+@keyframes throneWobble { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-3deg); } 60% { transform: rotate(2deg); } }
+body.is-host .throne-stage { width: 40rem; height: 22rem; }
+body.is-host .throne-base { width: 20rem; height: 5rem; }
+body.is-host .throne-card { width: 18rem; margin-left: -9rem; bottom: 5rem; padding: 18px 12px; }
+body.is-host .throne-card .podium-name { font-size: 2rem; }
+body.is-host .vote-final { padding-top: 12vh; gap: 22px; }
+body.is-host .vote-final .final-title { font-size: 6.5rem; }
+body.is-host .vote-final .vote-info { font-size: 1.6rem; }
+body.is-host .vote-final .vote-kicker { font-size: 1.1rem; }
+
+/* the host's throne clip: names written over the video */
+.throne-host { display: grid; justify-items: center; gap: 12px; }
+.throne-host .flip-video { position: relative; width: min(100%, calc((100vh - 7rem) * 16 / 9)); }
+.tt { position: absolute; left: 0; right: 0; text-align: center; font-weight: 900; opacity: 0; transition: opacity .3s, transform .35s cubic-bezier(.2,1.4,.4,1); pointer-events: none; }
+.tt.on { opacity: 1; }
+.tt-lead { top: 4%; font-size: 3.4cqw; color: var(--text); transform: translateY(-8px); text-shadow: 0 2px 12px #000a; }
+.tt-lead b { color: var(--pink); }
+.tt-lead.on { transform: none; }
+.tt-new { top: 84.5%; font-size: 5cqw; color: var(--gold); text-shadow: 0 2px 18px #000c; transform: rotate(-1.5deg) scale(.6); }
+.tt-new.on { transform: rotate(-1.5deg) scale(1); }
+.tt-old { top: 85%; left: 18%; right: auto; width: 28%; font-size: 2.6cqw; color: var(--pink); text-shadow: 0 2px 12px #000c; }
+.throne-host { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 80vh; }
+.throne-host .flip-video { width: min(96vw, calc((100vh - 6rem) * 16 / 9)); aspect-ratio: 16 / 9; }
+.throne-host .flip-video video { width: 100%; height: 100%; display: block; border-radius: 18px; }
+.throne-host .video-slot { width: 100%; height: 100%; }

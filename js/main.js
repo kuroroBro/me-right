@@ -117,6 +117,8 @@ function nativeReport() {
 }
 
 window.__mrLog = (text) => nativePost({ event: "log", text });
+// Test hook (only with ?debug=1 on the host page): lets the browser tests read the room and steer the scores.
+if (/[?&]debug=1/.test(location.search)) Object.defineProperty(window, "__mr", { get: () => ({ room }) });
 // Diagnostics for the native app: what the rules/flip video element is doing (a TV is hard to inspect).
 if (NATIVE) {
   setInterval(() => {
@@ -199,6 +201,13 @@ function onHostMessage(playerId, event, payload) {
       const r = G.submitAnswer(room, playerId, payload.choiceIndex, now);
       if (r.error) return r;
       G.tickRoom(room, now); // resolves the round early if everyone has answered
+      pushState();
+      return { ok: true };
+    }
+    case "vote": {
+      const r = G.castVote(room, playerId, payload.yes === true);
+      if (r.error) return r;
+      G.tickRoom(room, now); // everyone has voted: no need to wait out the clock
       pushState();
       return { ok: true };
     }
@@ -369,6 +378,18 @@ async function pickChoice(i) {
     pendingChoice = null;
     toast(err.message);
     updateQuestion(lastState);
+  }
+}
+
+async function castMyVote(yes) {
+  if (mode !== "player" || !lastState || lastState.phase !== "vote") return;
+  navigator.vibrate?.(30);
+  document.querySelectorAll("[data-vote]").forEach((b) => b.classList.toggle("picked", (b.dataset.vote === "yes") === yes));
+  try {
+    const r = await client.send("vote", { yes });
+    if (r && r.error) throw new Error(r.error);
+  } catch (err) {
+    toast(err.message);
   }
 }
 
@@ -560,8 +581,10 @@ function renderPlay(st) {
     builtKey = key;
     pendingChoice = null;
     $("screen-play").classList.remove("flip-ended", "flip-novideo", "flip-muted");
-    $("screen-play").innerHTML = st.phase === "intro" ? buildIntro(st) : st.phase === "flip" ? buildFlip(st) : st.phase === "question" ? buildQuestion(st) : buildReveal(st);
+    $("screen-play").innerHTML =
+      st.phase === "intro" ? buildIntro(st) : st.phase === "flip" ? buildFlip(st) : st.phase === "vote" ? buildVote(st) : st.phase === "final" ? buildFinal(st) : st.phase === "question" ? buildQuestion(st) : buildReveal(st);
   }
+  if (st.phase === "vote") updateVote(st);
   if (st.phase === "question") updateQuestion(st);
   if (st.phase === "reveal" && builtNow) animateRanking(st);
   if ((st.phase === "flip" || st.phase === "intro") && mode === "host" && builtNow) setupFlipVideo();
@@ -647,8 +670,10 @@ function setupFlipVideo() {
 }
 
 function head(st) {
-  const badge = st.mode === "right" ? `<span class="mode right">Be RIGHT</span>` : `<span class="mode wrong">Be WRONG</span>`;
-  return `<div class="play-head"><span class="qcount">Question ${st.qIndex + 1} of ${st.total}</span>${badge}<span class="cat">${esc(st.question.c)}</span></div>`;
+  const badge =
+    st.mode === "rapid" ? `<span class="mode rapid">Rapid fire</span>` : st.mode === "right" ? `<span class="mode right">Be RIGHT</span>` : `<span class="mode wrong">Be WRONG</span>`;
+  const count = st.rapid ? `Final round ${st.rapid.index + 1} of ${st.rapid.count}` : `Question ${st.qIndex + 1} of ${st.total}`;
+  return `<div class="play-head"><span class="qcount">${count}</span>${badge}<span class="cat">${esc(st.question.c)}</span></div>`;
 }
 
 // Halfway: the rules flip. The host screen plays the explainer video (skip / replay / sound);
@@ -658,6 +683,55 @@ function myScoreCard(st, compact = false) {
   // st.standings is only sent after a reveal, so read the score from the player list (always present).
   const me = st.players.find((p) => p.you);
   return `<div class="my-score${compact ? " compact" : ""}"><span>Your score</span><strong>${me ? me.score : 0}</strong></div>`;
+}
+
+// After the last question the table votes on a rapid-fire final round.
+function buildVote(st) {
+  const host = mode === "host";
+  const n = G.RAPID_COUNT;
+  const info = `${n} rapid-fire questions · ${G.RAPID_SECONDS} seconds each · right answers only, bonus points for speed`;
+  if (host) {
+    return `<div class="vote vote-host">
+      <p class="vote-kicker">The main game is over</p>
+      <h2 class="vote-title">Play a <span>FINAL ROUND?</span></h2>
+      <p class="vote-info">${info}</p>
+      <div class="vote-bars"><div class="vote-bar yes"><b id="vote-yes">0</b><span>Yes</span></div><div class="vote-secs" id="vote-secs"></div><div class="vote-bar no"><b id="vote-no">0</b><span>No</span></div></div>
+      <div class="timer" id="vote-timer"><i id="vote-timer-bar"></i></div>
+      <p class="muted vote-note">Vote on your phone. Not voting counts as yes. Only a majority of No ends the game now.</p>
+    </div>`;
+  }
+  return `<div class="vote">
+    <p class="vote-kicker">The main game is over</p>
+    <h2 class="vote-title">Play a <span>FINAL ROUND?</span></h2>
+    <p class="vote-info">${info}</p>
+    <div class="vote-buttons"><button class="btn btn-gold btn-big" data-vote="yes">Yes, bring it!</button><button class="btn btn-big" data-vote="no">No, we're done</button></div>
+    ${myScoreCard(st, true)}
+    <p class="status" id="vote-status"></p>
+  </div>`;
+}
+
+function updateVote(st) {
+  const v = st.vote;
+  if (!v) return;
+  if (mode === "host") {
+    $("vote-yes").textContent = v.yes;
+    $("vote-no").textContent = v.no;
+    return;
+  }
+  document.querySelectorAll("[data-vote]").forEach((b) => b.classList.toggle("picked", v.mine !== null && (b.dataset.vote === "yes") === v.mine));
+  $("vote-status").textContent = v.mine === null ? "Not voting counts as yes." : "Vote locked. You can still change it.";
+}
+
+function buildFinal(st) {
+  const r = st.vote && st.vote.result;
+  const tally = r ? `Yes ${r.yes} · No ${r.no}${r.waiting ? ` · ${r.waiting} didn't vote (counts as yes)` : ""}` : "";
+  return `<div class="vote vote-final">
+    <p class="vote-kicker">${esc(tally)}</p>
+    <h2 class="vote-title final-title"><span>FINAL ROUND</span></h2>
+    <p class="vote-info">${st.rapid ? st.rapid.count : G.RAPID_COUNT} rapid-fire questions · ${G.RAPID_SECONDS} seconds each</p>
+    <p class="vote-info">Only right answers score. Fast is worth more.</p>
+    ${mode === "host" ? "" : myScoreCard(st, true)}
+  </div>`;
 }
 
 function buildFlip(st) {
@@ -715,7 +789,9 @@ function buildQuestion(st) {
   const four = q.choices.length === 4;
   const host = mode === "host";
   const hint =
-    st.mode === "right"
+    st.mode === "rapid"
+      ? "RAPID FIRE: pick the RIGHT answer. Fastest scores most!"
+      : st.mode === "right"
       ? four
         ? "Pick the RIGHT number. Fast!"
         : "Pick the RIGHT answer. Fast!"
@@ -768,7 +844,7 @@ function buildReveal(st) {
     .map((c, i) => {
       const right = i === q.correctIndex;
       const who = res.results.filter((r) => r.choiceIndex === i).map((r) => esc(r.name)).join(", ");
-      const tag = st.mode === "right" ? (right ? `Right · scores ${q.rightBase}` : "Wrong · scores 0") : right ? "Right · scores 0" : `Wrong · up to ${q.base[i]}`;
+      const tag = st.mode === "rapid" ? (right ? "Right" : "Wrong · scores 0") : st.mode === "right" ? (right ? `Right · scores ${q.rightBase}` : "Wrong · scores 0") : right ? "Right · scores 0" : `Wrong · up to ${q.base[i]}`;
       return `<div class="choice ${right ? "right" : "wrong"}">
         <span class="letter">${LETTERS[i]}</span>
         <span class="txt">${esc(c)}<span class="tag">${tag}</span>${who ? `<span class="who">${who}</span>` : ""}</span>
@@ -790,7 +866,7 @@ function buildReveal(st) {
   if (!host && me) {
     const mineRes = res.results.find((r) => r.playerId === me.id);
     if (mineRes && mineRes.points > 0) {
-      const label = st.mode === "right" ? "Right!" : "Wrong!";
+      const label = st.mode === "wrong" ? "Wrong!" : "Right!";
       const bonus = mineRes.first ? (st.mode === "right" ? `First to be right: +${G.SCORING.firstRightBonus} bonus · ` : `First to flop: +${G.SCORING.firstWrongBonus} bonus · `) : "";
       banner = `<div class="banner win">${label} ${pts(mineRes.points)}<small>${bonus}locked in at ${seconds(mineRes.elapsedMs)}</small></div>`;
     } else if (mineRes && mineRes.status === "right") {
@@ -804,10 +880,12 @@ function buildReveal(st) {
   const last = st.qIndex + 1 >= st.total;
   const hush = st.qIndex + 2 >= st.total; // the last two questions: names and scores are blurred so the podium stays a surprise
   const next = host
-    ? st.settings.revealAdvanceSeconds > 0
+    ? st.rapid
+      ? `<p class="muted" style="text-align:center">Next rapid-fire question coming up…</p>`
+      : st.settings.revealAdvanceSeconds > 0
       ? `<p class="muted" style="text-align:center">Next question in ${st.settings.revealAdvanceSeconds}s…</p>`
-      : `<div class="next-row"><button class="btn btn-gold btn-big" data-act="next">${last ? "Final scores" : "Next question"}</button></div>`
-    : `<p class="status">${st.settings.revealAdvanceSeconds > 0 || host ? "" : "Waiting for the host…"}</p>`;
+      : `<div class="next-row"><button class="btn btn-gold btn-big" data-act="next">${last ? "Continue" : "Next question"}</button></div>`
+    : `<p class="status">${st.settings.revealAdvanceSeconds > 0 || st.rapid ? "" : "Waiting for the host…"}</p>`;
   return `${head(st)}
     ${banner}
     <h2 class="question">${esc(q.q)}</h2>
@@ -862,6 +940,18 @@ function renderOver(st) {
       <p class="status">Waiting for the host…</p><div class="lobby-actions"><button class="btn" id="leave-btn">Leave room</button></div>`;
   };
   const steps = top > 0 ? podiumSteps(st) : [];
+  if (top > 0 && st.leadersBefore) {
+    // The final round knocked the leader off the top: they step down and the new winner takes the throne.
+    const scoreOf = (p) => (st.standings.find((r) => r.playerId === p.id) || {}).score || 0;
+    const olds = st.players.filter((p) => st.leadersBefore.includes(p.id));
+    steps.push({
+      kind: "throne",
+      oldNames: olds.map((p) => p.name).join(" & "),
+      oldScore: olds.length ? scoreOf(olds[0]) : 0,
+      newNames: winners.map((w) => w.name).join(" & "),
+      newScore: top,
+    });
+  }
   if (!steps.length) return finish();
   playPodium(steps, finish, host);
 }
@@ -871,7 +961,10 @@ function renderOver(st) {
 const PODIUM_STEP_MS = 6200; // the roll builds for 3 s, then the name lands and gets its applause
 const PODIUM_REVEAL_MS = 3000;
 let podiumTimer = null;
+let throneTimers = [];
 function clearPodium() {
+  throneTimers.forEach(clearTimeout);
+  throneTimers = [];
   clearTimeout(revealTimer);
   clearTimeout(podiumTimer);
   podiumTimer = null;
@@ -901,6 +994,7 @@ function playPodium(steps, finish, host) {
       return;
     }
     const s = steps[i++];
+    if (s.kind === "throne") return host ? showThroneVideo(s) : showThrone(s);
     if (host) sound.podiumRoll();
     el.innerHTML = `<div class="podium-step" data-rank="${s.rank}">
         <p class="podium-kicker">And in ${ORD[s.rank].toLowerCase()} place…</p>
@@ -921,6 +1015,75 @@ function playPodium(steps, finish, host) {
     }, PODIUM_REVEAL_MS);
     podiumTimer = setTimeout(showStep, PODIUM_STEP_MS);
   };
+  // Host screen: the pre-rendered throne clip (video/throne.mp4) with the real names written over it.
+  const showThroneVideo = (s) => {
+    el.innerHTML = `<div class="throne-host"><div class="flip-video">
+        <div class="video-slot"></div>
+        <div class="tt tt-lead"><b>${esc(s.oldNames)}</b> is in the lead…</div>
+        <div class="tt tt-new">${esc(s.newNames)}</div>
+        <div class="tt tt-old">${esc(s.oldNames)}</div>
+      </div><button class="btn btn-small podium-skip" id="podium-skip">Skip reveal</button></div>`;
+    const v = getHostVideo();
+    el.querySelector(".video-slot").appendChild(v);
+    const tt = (c) => el.querySelector(c);
+    let done = false;
+    const next = () => {
+      if (done) return;
+      done = true;
+      showStep();
+    };
+    $("podium-skip").addEventListener("click", () => {
+      stopHostVideo();
+      clearPodium();
+      i = steps.length;
+      done = true;
+      showStep();
+    });
+    v.ontimeupdate = () => {
+      const t = v.currentTime;
+      tt(".tt-lead")?.classList.toggle("on", t >= 0.3 && t < 2.0);
+      tt(".tt-new")?.classList.toggle("on", t >= 4.7);
+      tt(".tt-old")?.classList.toggle("on", t >= 5.3);
+    };
+    v.onended = next;
+    v.onerror = () => { done = true; showThrone(s); };
+    v.muted = false;
+    v.volume = 1;
+    v.src = "video/throne.mp4";
+    v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+    podiumTimer = setTimeout(next, 11500); // never stall the podium if the clip cannot play
+  };
+  const showThrone = (s) => {
+    const first = (names) => esc(names);
+    el.innerHTML = `<div class="throne-scene">
+        <p class="podium-kicker" id="th-kick">Before the final round, ${first(s.oldNames)} was in the lead…</p>
+        <div class="throne-stage">
+          <div class="throne-base"><span>1</span></div>
+          <div class="throne-card old"><span class="crown">👑</span><span class="podium-name">${first(s.oldNames)}</span><span class="podium-score">${s.oldScore} pts</span></div>
+          <div class="throne-card new below"><span class="crown">👑</span><span class="podium-name">${first(s.newNames)}</span><span class="podium-score">${s.newScore} pts</span></div>
+        </div>
+        <button class="btn btn-small podium-skip" id="podium-skip">${host ? "Skip reveal" : "Skip"}</button>
+      </div>`;
+    $("podium-skip").addEventListener("click", () => {
+      clearPodium();
+      i = steps.length;
+      showStep();
+    });
+    const at = (ms, fn) => throneTimers.push(setTimeout(fn, ms));
+    const kick = (html) => { const k = $("th-kick"); if (k) k.innerHTML = html; };
+    if (host) sound.podiumRoll();
+    at(2400, () => {
+      kick("But the final round changed everything…");
+      el.querySelector(".throne-card.old")?.classList.add("down");
+    });
+    at(3900, () => {
+      kick(`${first(s.newNames)} takes the throne!`);
+      el.querySelector(".throne-card.new")?.classList.remove("below");
+      el.querySelector(".throne-card.new")?.classList.add("up");
+      if (host) sound.podiumHit(1);
+    });
+    podiumTimer = setTimeout(showStep, 8200);
+  };
   showStep();
 }
 
@@ -931,12 +1094,17 @@ function frame() {
   const bar = $("timer-bar");
   if (st && st.phase === "question" && st.deadline && bar) {
     const now = Date.now() + (mode === "host" ? 0 : clockOffset);
-    const total = st.settings.timerSeconds * 1000;
+    const total = (st.timerSeconds || st.settings.timerSeconds) * 1000;
     const left = Math.max(0, st.deadline - now);
     bar.style.transform = `scaleX(${Math.min(1, left / total)})`;
     $("timer").classList.toggle("low", left < 5000);
     $("secs").textContent = `${Math.ceil(left / 1000)}s`;
     if (mode === "host") sound.countdown(Math.ceil(left / 1000));
+  }
+  if (st && st.phase === "vote" && st.vote && st.vote.deadline && $("vote-timer-bar")) {
+    const left = Math.max(0, st.vote.deadline - (Date.now() + (mode === "host" ? 0 : clockOffset)));
+    $("vote-timer-bar").style.transform = `scaleX(${Math.min(1, left / G.VOTE_MS)})`;
+    $("vote-secs").textContent = `${Math.ceil(left / 1000)}`;
   }
   requestAnimationFrame(frame);
 }
@@ -968,6 +1136,8 @@ document.addEventListener("click", (e) => {
   if (act && mode === "host") return hostAction(act.dataset.act);
   const choice = e.target.closest("[data-choice]");
   if (choice) return pickChoice(Number(choice.dataset.choice));
+  const vote = e.target.closest("[data-vote]");
+  if (vote) return castMyVote(vote.dataset.vote === "yes");
   if (e.target.closest("#leave-btn")) return leaveRoom();
   if (e.target.closest("#rename-btn") && client) {
     client.send("rename", { name: $("rename-input").value }).then((r) => r && r.error && toast(r.error), (err) => toast(err.message));
