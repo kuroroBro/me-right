@@ -958,7 +958,7 @@ function renderOver(st) {
 
 // ---------- Podium reveal: third place, then second, then the winner video ----------
 
-const PODIUM_STEP_MS = 6200; // the roll builds for 3 s, then the name lands and gets its applause
+const PODIUM_STEP_MS = 7600; // the roll builds for 3 s, then the name lands and gets its applause
 const PODIUM_REVEAL_MS = 3000;
 let podiumTimer = null;
 let throneTimers = [];
@@ -970,6 +970,40 @@ function clearPodium() {
   podiumTimer = null;
 }
 const ORD = { 2: "Second", 3: "Third" };
+// A stick figure in the place's colour (bronze / silver) that bows when the name lands.
+function bowFigure(rank) {
+  const c = rank === 2 ? "#d5dcec" : "#d9894a";
+  const hair = rank === 2 ? "#8d97b3" : "#9a5a24";
+  return `<svg viewBox="0 0 120 190" width="120" height="190">
+    <g stroke="${c}" stroke-width="9" stroke-linecap="round" fill="none">
+      <line x1="60" y1="110" x2="40" y2="182"/><line x1="60" y1="110" x2="80" y2="182"/>
+      <g class="bow-top">
+        <g class="bow-torso"><line x1="60" y1="110" x2="60" y2="52"/>
+          <line class="arm-l" x1="60" y1="64" x2="28" y2="98"/><line class="arm-r" x1="60" y1="64" x2="92" y2="98"/></g>
+        <g class="bow-head">
+          <circle cx="60" cy="30" r="22" fill="${c}" stroke="none"/>
+          <g class="bow-face"><circle cx="52" cy="26" r="3" fill="#14081f" stroke="none"/><circle cx="68" cy="26" r="3" fill="#14081f" stroke="none"/>
+            <path d="M50,36 Q60,46 70,36" stroke="#14081f" stroke-width="3.5"/></g>
+          <path class="bow-hair" d="M40,26 Q42,6 60,6 Q78,6 80,26 Q70,15 60,15 Q50,15 40,26 Z" fill="${hair}" stroke="none"/>
+        </g>
+      </g>
+    </g></svg>`;
+}
+// Confetti pieces fly out of the card and fall; pure CSS, so it works on phones and the TV alike.
+const CONFETTI = ["#ff3d7f", "#ffd23f", "#35e0d3", "#9b7bff", "#ff7a59"];
+function confettiBurst(host, seed) {
+  const box = document.createElement("div");
+  box.className = "confetti-burst";
+  for (let n = 0; n < 48; n++) {
+    const i = document.createElement("i");
+    const a = (Math.random() - 0.5) * Math.PI * 1.25; // fan upwards
+    const v = 160 + Math.random() * 260;
+    i.style.cssText = `--dx:${Math.sin(a) * v * 1.4}px;--dy:${-Math.cos(a) * v}px;--rot:${Math.random() * 900 - 450}deg;--d:${1.3 + Math.random() * 0.9}s;background:${CONFETTI[(n + seed) % 5]};width:${8 + Math.random() * 8}px;height:${5 + Math.random() * 7}px`;
+    box.appendChild(i);
+  }
+  host.appendChild(box);
+  setTimeout(() => box.remove(), 2600);
+}
 function podiumSteps(st) {
   const out = [];
   // Places by distinct score (1st, 2nd, 3rd), so a tie for 2nd still leaves a "third place" step to reveal.
@@ -998,6 +1032,7 @@ function playPodium(steps, finish, host) {
     if (host) sound.podiumRoll();
     el.innerHTML = `<div class="podium-step" data-rank="${s.rank}">
         <p class="podium-kicker">And in ${ORD[s.rank].toLowerCase()} place…</p>
+        <div class="bow-fig" aria-hidden="true">${bowFigure(s.rank)}</div>
         <div class="podium-card hidden-card"><span class="podium-rank">${s.rank}</span><span class="podium-name">${esc(s.names)}</span><span class="podium-score">${s.score} pts</span></div>
         <button class="btn btn-small podium-skip" id="podium-skip">${host ? "Skip reveal" : "Skip"}</button>
       </div>`;
@@ -1011,6 +1046,11 @@ function playPodium(steps, finish, host) {
     revealTimer = setTimeout(() => {
       const card = el.querySelector(".podium-card");
       if (card) card.classList.remove("hidden-card");
+      const stepEl = el.querySelector(".podium-step");
+      if (stepEl) {
+        stepEl.classList.add("bowing"); // the figure takes a bow while the confetti goes off
+        confettiBurst(stepEl, s.rank);
+      }
       if (host) sound.podiumHit(s.rank);
     }, PODIUM_REVEAL_MS);
     podiumTimer = setTimeout(showStep, PODIUM_STEP_MS);

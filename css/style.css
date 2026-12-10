@@ -360,3 +360,44 @@ body.is-host .vote-final .vote-kicker { font-size: 1.1rem; }
 .throne-host .flip-video { width: min(96vw, calc((100vh - 6rem) * 16 / 9)); aspect-ratio: 16 / 9; }
 .throne-host .flip-video video { width: 100%; height: 100%; display: block; border-radius: 18px; }
 .throne-host .video-slot { width: 100%; height: 100%; }
+
+/* 3rd / 2nd place: a stick figure bows and confetti bursts when the name lands */
+.podium-step { position: relative; }
+.bow-fig { height: 0; opacity: 0; transition: opacity .3s; }
+.bow-fig svg { display: block; width: clamp(70px, 14vw, 120px); height: auto; margin-top: -8px; }
+.podium-step.bowing .bow-fig { height: auto; opacity: 1; }
+.bow-top, .bow-torso, .bow-head, .arm-l, .arm-r { transform-box: view-box; }
+.bow-top, .bow-torso { transform-origin: 60px 110px; }
+.bow-head { transform-origin: 60px 30px; }
+.arm-l, .arm-r { transform-origin: 60px 64px; }
+.bow-hair, .bow-face { transition: none; }
+.bow-hair { opacity: 0; }
+.bowing .bow-top { animation: bow-side 4.2s .15s ease-in-out both; }
+.bowing .bow-torso { animation: bow-fold 4.2s .15s ease-in-out both; }
+.bowing .bow-head { animation: bow-nod 4.2s .15s ease-in-out both; }
+.bowing .arm-l { animation: bow-arm-l 4.2s .15s ease-in-out both; }
+.bowing .arm-r { animation: bow-arm-r 4.2s .15s ease-in-out both; }
+.bowing .bow-face { animation: bow-face 4.2s .15s ease-in-out both; }
+.bowing .bow-hair { animation: bow-hair 4.2s .15s ease-in-out both; }
+@keyframes bow-side {
+  0%, 3% { transform: rotate(0); } 13%, 19% { transform: rotate(-50deg); } 30%, 34% { transform: rotate(0); }
+  44%, 50% { transform: rotate(50deg); } 61%, 65% { transform: rotate(0); } 100% { transform: rotate(0); }
+}
+/* the forward bow: fold at the hip towards the audience. The body shortens, the head drops and grows, the face
+   turns away (we see the top of the head), the arms hang, then a quick bounce back up */
+@keyframes bow-fold { 0%, 66% { transform: scaleY(1); } 78%, 85% { transform: scaleY(.58); } 91% { transform: scaleY(1.04); } 96%, 100% { transform: scaleY(1); } }
+@keyframes bow-nod { 0%, 66% { transform: translateY(0) scale(1); } 78%, 85% { transform: translateY(34px) scale(1.16); } 91% { transform: translateY(-2px) scale(1); } 96%, 100% { transform: translateY(0) scale(1); } }
+@keyframes bow-arm-l { 0%, 66% { transform: rotate(0); } 78%, 85% { transform: rotate(-14deg); } 96%, 100% { transform: rotate(0); } }
+@keyframes bow-arm-r { 0%, 66% { transform: rotate(0); } 78%, 85% { transform: rotate(14deg); } 96%, 100% { transform: rotate(0); } }
+@keyframes bow-face { 0%, 70% { opacity: 1; } 76%, 86% { opacity: 0; } 92%, 100% { opacity: 1; } }
+@keyframes bow-hair { 0%, 70% { opacity: 0; } 76%, 86% { opacity: 1; } 92%, 100% { opacity: 0; } }
+.confetti-burst { position: absolute; left: 50%; top: 56%; width: 0; height: 0; pointer-events: none; z-index: 5; }
+.confetti-burst i { position: absolute; left: 0; top: 0; border-radius: 2px; opacity: 0; animation: confetti-fly var(--d, 1.6s) cubic-bezier(.2, .7, .3, 1) forwards; }
+@keyframes confetti-fly {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0); }
+  55% { opacity: 1; transform: translate(var(--dx), var(--dy)) rotate(calc(var(--rot) * .6)); }
+  100% { opacity: 0; transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + 380px)) rotate(var(--rot)); }
+}
+body.is-host .bow-fig svg { width: 170px; }
+@media (prefers-reduced-motion: reduce) { .bowing .bow-top, .bowing .bow-torso, .bowing .bow-head, .bowing .arm-l, .bowing .arm-r, .bowing .bow-face, .bowing .bow-hair, .confetti-burst i { animation: none; } }
+.bow-fig svg { overflow: visible; }
