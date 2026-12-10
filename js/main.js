@@ -266,10 +266,9 @@ function closeHost() {
   location.href = location.pathname;
 }
 
-// Where phones that scan the QR go. In the app the page is local, so the QR needs an address phones can reach: the
-// home server on the LAN for now (Mac 2, `serve` on :8123); switch to the GitHub Pages address once that is live.
-// On the web the QR just points at the page being shown.
-const PUBLIC_URL = "http://192.168.3.109:8123/";
+// Where phones that scan the QR go. In the app the page is local, so the QR needs the public address (GitHub Pages);
+// on the web the QR just points at the page being shown.
+const PUBLIC_URL = "https://me-right.gondoit.work/";
 function joinLink(code, base) {
   const q = new URLSearchParams({ join: code });
   const broker = new URLSearchParams(location.search).get("broker"); // keep a self-hosted broker so phones find the room
