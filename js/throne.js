@@ -104,3 +104,85 @@ export function mountThrone(root, { oldLook, newLook }) {
   render(0);
   return { render, duration: THRONE_SECONDS };
 }
+
+// ---- The winner reveal ("AND THE WINNER IS…"): drum roll, then the winner drops onto the top step with the crown and
+// confetti; 2nd and 3rd place stand on their steps and cheer. Drawn live with the players' own characters.
+// mountWinner(root, { winners: [look...], second: look|null, third: look|null }) -> { render(t), duration }.
+// A plaque for the name is part of the artwork (the page writes the name over it).
+export const WINNER_SECONDS = 9;
+const WIN_CSS = `
+.wn-title{position:absolute;left:0;right:0;top:70px;text-align:center;font-weight:900;font-size:120px;letter-spacing:-.01em;color:#ffd23f;text-shadow:0 6px 0 #5a3d00,0 0 60px #ffd23f66;text-transform:uppercase}
+.wn-q{position:absolute;left:0;width:1920px;top:360px;text-align:center;font-weight:900;font-size:300px;color:#8a6bd1;text-shadow:0 0 80px #8a6bd1aa}
+.wn-plaque{position:absolute;left:422px;top:890px;width:1075px;height:150px;border-radius:22px;background:linear-gradient(180deg,#f3ead0,#d8c892);border:6px solid #1b1030;box-shadow:0 14px 40px #000a;transform-origin:50% 50%}
+`;
+export function mountWinner(root, { winners, second = null, third = null }) {
+  if (!document.getElementById("throne-css")) {
+    const st = document.createElement("style");
+    st.id = "throne-css";
+    st.textContent = CSS;
+    document.head.appendChild(st);
+  }
+  if (!document.getElementById("winner-css")) {
+    const st = document.createElement("style");
+    st.id = "winner-css";
+    st.textContent = WIN_CSS;
+    document.head.appendChild(st);
+  }
+  root.classList.add("th-box");
+  root.innerHTML = `<div class="th-stage"><div class="th-world">
+      <div class="th-spot"></div><div class="th-floor"></div>
+      <div class="th-block" style="left:440px;top:740px;width:340px;height:160px">2</div>
+      <div class="th-block one" style="left:780px;top:640px;width:360px;height:260px">1</div>
+      <div class="th-block" style="left:1140px;top:800px;width:320px;height:100px">3</div>
+      <div class="wn-plaque"></div>
+      <svg class="th-fig" width="1920" height="1080" viewBox="0 0 1920 1080"></svg><div class="th-conf"></div>
+    </div><div class="wn-q">?</div><div class="wn-title">AND THE WINNER IS…</div></div>`;
+  const stage = root.querySelector(".th-stage");
+  const svg = root.querySelector(".th-fig");
+  const conf = root.querySelector(".th-conf");
+  const spot = root.querySelector(".th-spot");
+  const title = root.querySelector(".wn-title");
+  const q = root.querySelector(".wn-q");
+  const fit = () => { stage.style.transform = `scale(${(root.clientWidth || 1920) / 1920})`; };
+  fit();
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(fit).observe(root);
+  const n = winners.length;
+  const xs = n === 1 ? [960] : n === 2 ? [890, 1030] : [830, 960, 1090];
+  const sc = n === 1 ? 1.3 : n === 2 ? 1.05 : 0.9;
+
+  function render(t) {
+    const revealed = t >= 3.0;
+    spot.style.opacity = revealed ? 0.55 + 0.25 * Math.sin(t * 3) : 0.25 + 0.2 * Math.sin(t * 9);
+    title.textContent = revealed ? "WINNER!" : t > 1.2 ? "AND THE WINNER IS…" : "AND THE WINNER IS";
+    title.style.transform = revealed ? `scale(${1 + 0.12 * Math.max(0, 1 - (t - 3) * 3)})` : `scale(${1 + 0.02 * Math.sin(t * 14)})`;
+    q.style.opacity = revealed ? 0 : 0.35 + 0.25 * Math.sin(t * 8);
+    let out = "";
+    // 2nd and 3rd: waiting with their arms down during the roll, cheering once the winner is shown
+    const cheer = revealed ? Math.abs(Math.sin(t * 6)) : 0;
+    if (second) out += person({ x: 610, y: 740 - cheer * 14, s: 1.15, look: second, armR: revealed ? 125 + Math.sin(t * 9) * 12 : 14, armL: revealed ? -125 - Math.sin(t * 9) * 12 : -14, mood: revealed ? "cheer" : "neutral" });
+    if (third) out += person({ x: 1300, y: 800 - cheer * 14, s: 1.0, look: third, armR: revealed ? 125 + Math.cos(t * 9) * 12 : 14, armL: revealed ? -125 - Math.cos(t * 9) * 12 : -14, mood: revealed ? "cheer" : "neutral" });
+    if (revealed) {
+      const k = seg(t, 3.0, 3.7);
+      // drops in from above with a bounce, then jumps for joy
+      const drop = (1 - eo(k)) * -700;
+      const bounce = t > 3.7 ? Math.abs(Math.sin((t - 3.7) * 5)) * 30 : 0;
+      winners.forEach((look, i) => {
+        out += person({ x: xs[i], y: 640 + drop - bounce, s: sc, look, armR: 140 + Math.sin(t * 8 + i) * 14, armL: -140 - Math.sin(t * 8 + i) * 14, mood: "cheer", crown: true });
+      });
+    }
+    svg.innerHTML = out;
+    let c = "";
+    if (t > 3.0) {
+      const e = t - 3.0;
+      for (let i = 0; i < 110; i++) {
+        const sx = 960 + (rnd(i) - 0.5) * 700, vx = (rnd(i + 9) - 0.5) * 1500, vy = -(500 + rnd(i + 3) * 800), g = 1500;
+        const x = sx + vx * e, y = 380 + vy * e + 0.5 * g * e * e;
+        if (y > 1100) continue;
+        c += `<i style="position:absolute;left:${x}px;top:${y}px;width:${14 + rnd(i + 5) * 16}px;height:${8 + rnd(i + 7) * 10}px;background:${COLORS[i % 5]};transform:rotate(${e * (200 + rnd(i) * 500)}deg);opacity:${1 - seg(e, 3.5, 5.5)}"></i>`;
+      }
+    }
+    conf.innerHTML = c;
+  }
+  render(0);
+  return { render, duration: WINNER_SECONDS };
+}

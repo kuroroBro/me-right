@@ -7,7 +7,7 @@
 
 import * as sound from "./audio.js";
 import { person, castLook, portrait, CAST_SIZE } from "./cartoon.js";
-import { mountThrone } from "./throne.js";
+import { mountThrone, mountWinner } from "./throne.js";
 import * as G from "./game.js";
 import { POOL } from "./questions.js";
 import { hostRoom, joinRoom, normalizeCode } from "./room.js";
@@ -236,6 +236,7 @@ function hostAction(act) {
   let r = {};
   if (act === "start") r = G.startGame(room, POOL, now);
   else if (act === "next") r = G.advanceQuestion(room, now);
+  else if (act === "replay" && winScene) return winScene.restart();
   else if (act === "replay") { G.holdVideoPhase(room, now); return flipVideo((v) => { v.currentTime = 0; videoScreen().classList.remove("flip-ended"); nativeReport(); v.muted = false; v.volume = 1; syncSoundButton(v); v.play().catch(() => { v.muted = true; syncSoundButton(v); v.play().catch(() => {}); }); }); }
   else if (act === "sound") return flipVideo((v) => { v.muted = !v.muted; if (!v.muted) v.volume = 1; syncSoundButton(v); });
   else if (act === "again") r = G.playAgain(room);
@@ -421,7 +422,7 @@ function render(st) {
   document.title = `Me Right${st.code ? ` · ${st.code}` : ""}`;
   if (mode === "host") sound.scene(st.phase);
   if (st.phase === "lobby" || st.phase === "question" || st.phase === "reveal") stopHostVideo();
-  if (st.phase !== "over") clearPodium();
+  if (st.phase !== "over") { clearPodium(); stopWinScene(); }
   if (st.phase === "lobby") renderLobby(st);
   else if (st.phase === "over") renderOver(st);
   else renderPlay(st);
@@ -932,6 +933,44 @@ function buildReveal(st) {
     ${next}`;
 }
 
+// "And the winner is…": the live winner scene with the players' own characters. The name plaque and the scoreboard
+// appear on cue (3.2 s and 5.4 s), the same timing the old clip had.
+let winScene = null;
+function stopWinScene() {
+  if (winScene) winScene.stop();
+  winScene = null;
+}
+function startWinScene(st, winners) {
+  stopWinScene();
+  const charOf = (id) => castLook((st.players.find((p) => p.id === id) || {}).character || 0);
+  const scores = [...new Set(st.standings.map((s) => s.score))];
+  const place = (n) => (scores[n] === undefined ? null : charOf(st.standings.find((s) => s.score === scores[n]).playerId));
+  const scene = mountWinner($("win-root"), { winners: winners.slice(0, 3).map((w) => castLook(w.character || 0)), second: place(1), third: place(2) });
+  const nameEl = document.querySelector(".win-name");
+  const winHost = document.querySelector(".win-host.win-wait");
+  let raf = 0, t0 = 0, rolled, announced;
+  const reveal = () => winHost && winHost.classList.remove("win-wait");
+  const run = () => {
+    cancelAnimationFrame(raf);
+    t0 = performance.now();
+    rolled = announced = false;
+    if (nameEl) nameEl.classList.remove("on");
+    const tick = () => {
+      const t = (performance.now() - t0) / 1000;
+      scene.render(Math.min(t, scene.duration));
+      if (!rolled && t >= 0.2) { rolled = true; sound.podiumRoll(); }
+      if (t >= 3.2 && !announced) { announced = true; if (nameEl) nameEl.classList.add("on"); sound.finale(); }
+      if (t >= 5.4) reveal();
+      if (t < scene.duration) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  };
+  clearTimeout(revealScoresTimer);
+  revealScoresTimer = setTimeout(reveal, 9000);
+  winScene = { restart: run, stop: () => { cancelAnimationFrame(raf); clearTimeout(revealScoresTimer); } };
+  run();
+}
+
 function renderOver(st) {
   show("over");
   lobbyKey = null;
@@ -958,17 +997,15 @@ function renderOver(st) {
       const small = winners.map((w) => w.name).join(" & ").length > 14 ? " small" : "";
       $("screen-over").classList.remove("flip-ended", "flip-novideo", "flip-muted");
       $("screen-over").innerHTML = `<div class="flip flip-host win-host${top > 0 ? " win-wait" : ""}">
-        <div class="flip-video"><div class="video-slot" data-src="video/win.mp4"></div>
-          ${top > 0 ? `<div class="win-name${small}">${winnerNames}</div>` : ""}
-          <button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
+        ${top > 0 ? `<div class="flip-video"><div id="win-root"></div><div class="win-name${small}">${winnerNames}</div></div>` : ""}
         <div class="flip-side">
           <h2 class="winner">${title}</h2>
           <div class="standings">${rows}</div>
           <div class="next-row"><button class="btn btn-gold btn-big" data-act="again">Play again</button><button class="btn" data-act="close">Close room</button></div>
-          <div class="flip-controls"><button class="btn btn-small" data-act="replay">Replay</button><button class="btn btn-small" data-act="sound">Sound on</button></div>
+          ${top > 0 ? `<div class="flip-controls"><button class="btn btn-small" data-act="replay">Replay</button></div>` : ""}
         </div>
       </div>`;
-      setupFlipVideo();
+      if (top > 0) startWinScene(st, winners);
       return;
     }
     $("screen-over").innerHTML = `<h2 class="winner">${title}</h2>
