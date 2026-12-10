@@ -7,7 +7,8 @@ const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/M
 const b = await puppeteer.launch({ executablePath: chrome, headless: "new", args: ["--no-sandbox"] });
 const p = (await b.pages())[0];
 await p.setViewport({ width: 1920, height: 1080, deviceScaleFactor: 1 });
-await p.goto("file://" + process.cwd() + "/throne.html");
+await p.goto(process.env.THRONE_URL || "file://" + process.cwd() + "/throne.html");
+await new Promise((r) => setTimeout(r, 500));
 const f0 = Math.round(Number(fromT) * FPS), f1 = Math.round(Number(toT) * FPS);
 for (let f = f0; f < f1; f += Number(step)) {
   await p.evaluate((t) => window.render(t), f / FPS);

@@ -6,6 +6,8 @@
 // show something a phone could not. Phones send join / answer / rename.
 
 import * as sound from "./audio.js";
+import { person, castLook, portrait, CAST_SIZE } from "./cartoon.js";
+import { mountThrone } from "./throne.js";
 import * as G from "./game.js";
 import { POOL } from "./questions.js";
 import { hostRoom, joinRoom, normalizeCode } from "./room.js";
@@ -211,6 +213,12 @@ function onHostMessage(playerId, event, payload) {
       pushState();
       return { ok: true };
     }
+    case "choose": {
+      const r = G.chooseCharacter(room, playerId, payload.index);
+      if (r.error) return r;
+      pushState();
+      return { ok: true };
+    }
     case "rename": {
       const r = G.renamePlayer(room, playerId, payload.name);
       if (r.error) return r;
@@ -381,6 +389,19 @@ async function pickChoice(i) {
   }
 }
 
+async function chooseMyCharacter(index) {
+  if (mode !== "player" || !lastState || lastState.phase !== "lobby") return;
+  const me = lastState.players.find((p) => p.you);
+  if (!me || me.character === index) return;
+  navigator.vibrate?.(20);
+  try {
+    const r = await client.send("choose", { index });
+    if (r && r.error) throw new Error(r.error);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
 async function castMyVote(yes) {
   if (mode !== "player" || !lastState || lastState.phase !== "vote") return;
   navigator.vibrate?.(30);
@@ -459,20 +480,9 @@ function animateRanking(st) {
 }
 
 const crowd = new Map(); // player name -> element
-const CROWD_COLORS = ["#ff3d7f", "#ffd23f", "#35e0d3", "#9b7bff", "#ff7a59", "#3ddc84"];
-function stickFigure(name, index) {
-  let h = 0;
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const c = CROWD_COLORS[index % CROWD_COLORS.length]; // by join order, so neighbours differ
-  const smile = h % 2 ? "M25 19q5 5 10 0" : "M25 18q5 7 10 0";
-  return `<svg viewBox="0 0 60 92" class="stick" style="--c:${c};--d:${0.7 + (h % 5) * 0.12}s;--delay:-${(h % 7) * 0.13}s" aria-hidden="true">
-    <circle cx="30" cy="16" r="11" fill="#14081f" stroke="var(--c)" stroke-width="4"/>
-    <circle cx="26" cy="14" r="1.6" fill="var(--c)"/><circle cx="34" cy="14" r="1.6" fill="var(--c)"/>
-    <path d="${smile}" fill="none" stroke="var(--c)" stroke-width="2.2" stroke-linecap="round"/>
-    <g stroke="var(--c)" stroke-width="4" stroke-linecap="round" fill="none">
-      <path d="M30 27V58"/><path d="M30 58 17 86"/><path d="M30 58 43 86"/>
-      <path class="arm l" d="M30 36 12 24"/><path class="arm r" d="M30 36 48 24"/>
-    </g></svg>`;
+// A lobby figure: the cartoon character the player picked, waving, with their name under it.
+function crowdFigure(character) {
+  return `<svg viewBox="-70 -300 140 320" class="cartoon-fig" aria-hidden="true">${person({ look: castLook(character), cls: true, mood: "smile", y: 6 })}</svg>`;
 }
 function renderCrowd(players) {
   const box = $("lobby-roster");
@@ -488,15 +498,39 @@ function renderCrowd(players) {
     if (!el) {
       el = document.createElement("div");
       el.className = "crowd-item new";
-      el.innerHTML = `${stickFigure(p.name, crowd.size)}<span class="crowd-name"></span>`;
+      el.innerHTML = `<span class="crowd-fig"></span><span class="crowd-name"></span>`;
       el.querySelector(".crowd-name").textContent = p.name;
       box.appendChild(el);
       crowd.set(p.name, el);
       if (p.connected) fresh += 1;
     }
+    if (el.dataset.char !== String(p.character)) {
+      // joined, or picked a different character: show it with a little pop
+      el.dataset.char = String(p.character);
+      el.querySelector(".crowd-fig").innerHTML = crowdFigure(p.character);
+      el.classList.remove("swap");
+      void el.offsetWidth;
+      if (!el.classList.contains("new")) el.classList.add("swap");
+    }
     el.classList.toggle("off", !p.connected);
   }
   if (fresh) sound.joined();
+}
+
+// Player lobby: pick your character. Taken ones are greyed out and show whose they are.
+function charPicker(players) {
+  return `<div class="cast-grid">${Array.from({ length: CAST_SIZE }, (_, i) => `<button class="cast-pick" data-char="${i}" aria-label="Character ${i + 1}">${portrait(i, 64)}<span class="cast-tag"></span></button>`).join("")}</div>`;
+}
+function updateCharPicker(players) {
+  const me = players.find((p) => p.you);
+  document.querySelectorAll(".cast-pick").forEach((b) => {
+    const i = Number(b.dataset.char);
+    const owner = players.find((p) => p.character === i);
+    b.classList.toggle("mine", !!owner && !!me && owner.id === me.id);
+    b.classList.toggle("taken", !!owner && (!me || owner.id !== me.id));
+    b.disabled = !!owner && (!me || owner.id !== me.id);
+    b.querySelector(".cast-tag").textContent = owner && me && owner.id !== me.id ? owner.name : owner ? "You" : "";
+  });
 }
 
 function renderLobby(st) {
@@ -543,6 +577,7 @@ function renderLobby(st) {
            <span>Room</span><strong id="lobby-code">${esc(st.code)}</strong>
          </div>
          <p style="text-align:center">You're in as <strong id="my-name"></strong></p>
+         <div class="panel"><h2>Pick your character</h2>${charPicker()}<p class="muted" style="margin:8px 0 0;text-align:center;font-size:.85rem">This is who appears on the big screen.</p></div>
          <div id="lobby-roster" class="roster"></div>
          <p class="muted" style="text-align:center">Waiting for the host to start. First half: be <strong>wrong</strong>. Halfway, the rules flip.</p>
          <div class="panel">
@@ -560,6 +595,7 @@ function renderLobby(st) {
       if (document.activeElement !== sel) sel.value = String(st.settings[sel.dataset.set]);
     }
   } else {
+    updateCharPicker(st.players);
     const me = st.players.find((p) => p.you);
     if (me) {
       $("my-name").textContent = me.name;
@@ -682,7 +718,7 @@ function head(st) {
 function myScoreCard(st, compact = false) {
   // st.standings is only sent after a reveal, so read the score from the player list (always present).
   const me = st.players.find((p) => p.you);
-  return `<div class="my-score${compact ? " compact" : ""}"><span>Your score</span><strong>${me ? me.score : 0}</strong></div>`;
+  return `<div class="my-score${compact ? " compact" : ""}">${me && me.character !== undefined ? `<i class="my-avatar">${portrait(me.character, compact ? 40 : 56)}</i>` : ""}<span>Your score</span><strong>${me ? me.score : 0}</strong></div>`;
 }
 
 // After the last question the table votes on a rapid-fire final round.
@@ -942,14 +978,14 @@ function renderOver(st) {
   const steps = top > 0 ? podiumSteps(st) : [];
   if (top > 0 && st.leadersBefore) {
     // The final round knocked the leader off the top: they step down and the new winner takes the throne.
-    const scoreOf = (p) => (st.standings.find((r) => r.playerId === p.id) || {}).score || 0;
+    const charOf = (p) => (p ? p.character : 0);
     const olds = st.players.filter((p) => st.leadersBefore.includes(p.id));
     steps.push({
       kind: "throne",
       oldNames: olds.map((p) => p.name).join(" & "),
-      oldScore: olds.length ? scoreOf(olds[0]) : 0,
+      oldChar: charOf(olds[0]),
       newNames: winners.map((w) => w.name).join(" & "),
-      newScore: top,
+      newChar: charOf(winners[0]),
     });
   }
   if (!steps.length) return finish();
@@ -958,7 +994,7 @@ function renderOver(st) {
 
 // ---------- Podium reveal: third place, then second, then the winner video ----------
 
-const PODIUM_STEP_MS = 7600; // the roll builds for 3 s, then the name lands and gets its applause
+const PODIUM_STEP_MS = 9800; // the roll builds for 3 s, then the name lands and gets its applause
 const PODIUM_REVEAL_MS = 3000;
 let podiumTimer = null;
 let throneTimers = [];
@@ -970,24 +1006,12 @@ function clearPodium() {
   podiumTimer = null;
 }
 const ORD = { 2: "Second", 3: "Third" };
-// A stick figure in the place's colour (bronze / silver) that bows when the name lands.
-function bowFigure(rank) {
-  const c = rank === 2 ? "#d5dcec" : "#d9894a";
-  const hair = rank === 2 ? "#8d97b3" : "#9a5a24";
-  return `<svg viewBox="0 0 120 190" width="120" height="190">
-    <g stroke="${c}" stroke-width="9" stroke-linecap="round" fill="none">
-      <line x1="60" y1="110" x2="40" y2="182"/><line x1="60" y1="110" x2="80" y2="182"/>
-      <g class="bow-top">
-        <g class="bow-torso"><line x1="60" y1="110" x2="60" y2="52"/>
-          <line class="arm-l" x1="60" y1="64" x2="28" y2="98"/><line class="arm-r" x1="60" y1="64" x2="92" y2="98"/></g>
-        <g class="bow-head">
-          <circle cx="60" cy="30" r="22" fill="${c}" stroke="none"/>
-          <g class="bow-face"><circle cx="52" cy="26" r="3" fill="#14081f" stroke="none"/><circle cx="68" cy="26" r="3" fill="#14081f" stroke="none"/>
-            <path d="M50,36 Q60,46 70,36" stroke="#14081f" stroke-width="3.5"/></g>
-          <path class="bow-hair" d="M40,26 Q42,6 60,6 Q78,6 80,26 Q70,15 60,15 Q50,15 40,26 Z" fill="${hair}" stroke="none"/>
-        </g>
-      </g>
-    </g></svg>`;
+// A cartoon person (a look made from the name, so it is the same character everywhere) on a small round podium,
+// bowing forward three times.
+function bowFigure(character) {
+  const look = castLook(character);
+  const disc = `<ellipse cx="0" cy="22" rx="84" ry="17" fill="#b98a12" stroke="#1b1030" stroke-width="5"/><ellipse cx="0" cy="12" rx="84" ry="17" fill="#ffd23f" stroke="#1b1030" stroke-width="5"/>`;
+  return `<div class="pod"><svg viewBox="-100 -300 200 340" width="150" height="255">${disc}${person({ look, cls: true, mood: "smile", y: 6 })}</svg></div>`;
 }
 // Confetti pieces fly out of the card and fall; pure CSS, so it works on phones and the TV alike.
 const CONFETTI = ["#ff3d7f", "#ffd23f", "#35e0d3", "#9b7bff", "#ff7a59"];
@@ -1012,7 +1036,7 @@ function podiumSteps(st) {
     const score = scores[place - 1];
     if (score === undefined) continue;
     const group = st.standings.filter((s) => s.score === score);
-    out.push({ rank: place, names: group.map((g) => g.name).join(" & "), score });
+    out.push({ rank: place, names: group.map((g) => g.name).join(" & "), score, character: (st.players.find((p) => p.id === group[0].playerId) || {}).character || 0 });
   }
   return out;
 }
@@ -1028,11 +1052,11 @@ function playPodium(steps, finish, host) {
       return;
     }
     const s = steps[i++];
-    if (s.kind === "throne") return host ? showThroneVideo(s) : showThrone(s);
+    if (s.kind === "throne") return showThrone(s);
     if (host) sound.podiumRoll();
     el.innerHTML = `<div class="podium-step" data-rank="${s.rank}">
         <p class="podium-kicker">And in ${ORD[s.rank].toLowerCase()} place…</p>
-        <div class="bow-fig" aria-hidden="true">${bowFigure(s.rank)}</div>
+        <div class="bow-fig" aria-hidden="true">${bowFigure(s.character)}</div>
         <div class="podium-card hidden-card"><span class="podium-rank">${s.rank}</span><span class="podium-name">${esc(s.names)}</span><span class="podium-score">${s.score} pts</span></div>
         <button class="btn btn-small podium-skip" id="podium-skip">${host ? "Skip reveal" : "Skip"}</button>
       </div>`;
@@ -1055,74 +1079,49 @@ function playPodium(steps, finish, host) {
     }, PODIUM_REVEAL_MS);
     podiumTimer = setTimeout(showStep, PODIUM_STEP_MS);
   };
-  // Host screen: the pre-rendered throne clip (video/throne.mp4) with the real names written over it.
-  const showThroneVideo = (s) => {
-    el.innerHTML = `<div class="throne-host"><div class="flip-video">
-        <div class="video-slot"></div>
+  // The dethroning scene, drawn live with the two players' own characters (host screen and phones alike).
+  const showThrone = (s) => {
+    el.innerHTML = `<div class="throne-host"><div class="throne-frame"><div id="throne-root"></div>
         <div class="tt tt-lead"><b>${esc(s.oldNames)}</b> is in the lead…</div>
         <div class="tt tt-new">${esc(s.newNames)}</div>
-        <div class="tt tt-old">${esc(s.oldNames)}</div>
-      </div><button class="btn btn-small podium-skip" id="podium-skip">Skip reveal</button></div>`;
-    const v = getHostVideo();
-    el.querySelector(".video-slot").appendChild(v);
+        <div class="tt tt-old">${esc(s.oldNames)}</div></div>
+        <button class="btn btn-small podium-skip" id="podium-skip">${host ? "Skip reveal" : "Skip"}</button></div>`;
+    const scene = mountThrone($("throne-root"), { oldLook: castLook(s.oldChar), newLook: castLook(s.newChar) });
     const tt = (c) => el.querySelector(c);
     let done = false;
-    const next = () => {
+    let raf = 0;
+    const end = () => {
       if (done) return;
       done = true;
+      cancelAnimationFrame(raf);
       showStep();
     };
     $("podium-skip").addEventListener("click", () => {
-      stopHostVideo();
+      done = true;
+      cancelAnimationFrame(raf);
       clearPodium();
       i = steps.length;
-      done = true;
       showStep();
     });
-    v.ontimeupdate = () => {
-      const t = v.currentTime;
+    const t0 = performance.now();
+    let rolled = false, hit = false, cheered = false;
+    const tick = () => {
+      if (done) return;
+      const t = (performance.now() - t0) / 1000;
+      scene.render(Math.min(t, scene.duration));
       tt(".tt-lead")?.classList.toggle("on", t >= 0.3 && t < 2.0);
       tt(".tt-new")?.classList.toggle("on", t >= 4.7);
       tt(".tt-old")?.classList.toggle("on", t >= 5.3);
+      if (host) {
+        if (!rolled && t >= 0.4) { rolled = true; sound.podiumRoll(); }
+        if (!hit && t >= 4.7) { hit = true; sound.podiumHit(1); }
+        if (!cheered && t >= 4.6) { cheered = true; sound.finale(); }
+      }
+      if (t >= scene.duration + 0.4) return end();
+      raf = requestAnimationFrame(tick);
     };
-    v.onended = next;
-    v.onerror = () => { done = true; showThrone(s); };
-    v.muted = false;
-    v.volume = 1;
-    v.src = "video/throne.mp4";
-    v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
-    podiumTimer = setTimeout(next, 11500); // never stall the podium if the clip cannot play
-  };
-  const showThrone = (s) => {
-    const first = (names) => esc(names);
-    el.innerHTML = `<div class="throne-scene">
-        <p class="podium-kicker" id="th-kick">Before the final round, ${first(s.oldNames)} was in the lead…</p>
-        <div class="throne-stage">
-          <div class="throne-base"><span>1</span></div>
-          <div class="throne-card old"><span class="crown">👑</span><span class="podium-name">${first(s.oldNames)}</span><span class="podium-score">${s.oldScore} pts</span></div>
-          <div class="throne-card new below"><span class="crown">👑</span><span class="podium-name">${first(s.newNames)}</span><span class="podium-score">${s.newScore} pts</span></div>
-        </div>
-        <button class="btn btn-small podium-skip" id="podium-skip">${host ? "Skip reveal" : "Skip"}</button>
-      </div>`;
-    $("podium-skip").addEventListener("click", () => {
-      clearPodium();
-      i = steps.length;
-      showStep();
-    });
-    const at = (ms, fn) => throneTimers.push(setTimeout(fn, ms));
-    const kick = (html) => { const k = $("th-kick"); if (k) k.innerHTML = html; };
-    if (host) sound.podiumRoll();
-    at(2400, () => {
-      kick("But the final round changed everything…");
-      el.querySelector(".throne-card.old")?.classList.add("down");
-    });
-    at(3900, () => {
-      kick(`${first(s.newNames)} takes the throne!`);
-      el.querySelector(".throne-card.new")?.classList.remove("below");
-      el.querySelector(".throne-card.new")?.classList.add("up");
-      if (host) sound.podiumHit(1);
-    });
-    podiumTimer = setTimeout(showStep, 8200);
+    raf = requestAnimationFrame(tick);
+    throneTimers.push(setTimeout(() => cancelAnimationFrame(raf), 20000)); // cleanup guard
   };
   showStep();
 }
@@ -1176,6 +1175,8 @@ document.addEventListener("click", (e) => {
   if (act && mode === "host") return hostAction(act.dataset.act);
   const choice = e.target.closest("[data-choice]");
   if (choice) return pickChoice(Number(choice.dataset.choice));
+  const pick = e.target.closest("[data-char]");
+  if (pick) return chooseMyCharacter(Number(pick.dataset.char));
   const vote = e.target.closest("[data-vote]");
   if (vote) return castMyVote(vote.dataset.vote === "yes");
   if (e.target.closest("#leave-btn")) return leaveRoom();

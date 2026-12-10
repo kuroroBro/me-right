@@ -240,19 +240,22 @@ html.native .credit { display: none !important; }
 
 /* ---- Host lobby: stick-figure crowd ---- */
 .crowd { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 14px 22px; min-height: 150px; }
-.crowd-item { width: clamp(96px, 11vw, 150px); display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.crowd-item .stick { width: 100%; height: auto; overflow: visible; animation: crowd-bob var(--d, 0.9s) ease-in-out var(--delay, 0s) infinite alternate; }
-.crowd-item .arm { transform-box: view-box; transform-origin: 30px 36px; animation: crowd-wave var(--d, 0.9s) ease-in-out var(--delay, 0s) infinite alternate; }
-.crowd-item .arm.r { animation-direction: alternate-reverse; }
+.crowd-item { width: clamp(76px, 8.4vw, 118px); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.crowd-fig { display: block; width: 100%; }
+.crowd-item .cartoon-fig { width: 100%; height: auto; overflow: visible; display: block; animation: crowd-bob 1s ease-in-out infinite alternate; }
+.crowd-item .arm-r { transform-box: view-box; transform-origin: 31px -178px; animation: crowd-wave .7s ease-in-out infinite alternate; }
+.crowd-item:nth-child(3n+2) .cartoon-fig { animation-delay: -.3s; } .crowd-item:nth-child(3n) .cartoon-fig { animation-delay: -.6s; }
+.crowd-item:nth-child(2n) .arm-r { animation-delay: -.35s; }
+.crowd-item.swap { animation: crowd-pop .6s cubic-bezier(0.2, 1.6, 0.4, 1); }
 .crowd-name { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-weight: 700; font-size: 0.95rem; max-width: 180%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.is-host .crowd-name { font-size: 1.25rem; padding: 4px 16px; }
 .crowd-item.new { animation: crowd-pop 0.7s cubic-bezier(0.2, 1.6, 0.4, 1); }
 .crowd-item.off { opacity: 0.35; }
-.crowd-item.off .stick, .crowd-item.off .arm { animation-play-state: paused; }
+.crowd-item.off .cartoon-fig, .crowd-item.off .arm-r { animation-play-state: paused; }
 @keyframes crowd-pop { from { transform: translateY(-80px) scale(0.3); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes crowd-bob { from { transform: translateY(0); } to { transform: translateY(-9px); } }
-@keyframes crowd-wave { from { transform: rotate(-28deg); } to { transform: rotate(32deg); } }
-@media (prefers-reduced-motion: reduce) { .crowd-item .stick, .crowd-item .arm, .crowd-item.new { animation: none; } }
+@keyframes crowd-bob { from { transform: translateY(0); } to { transform: translateY(-7px); } }
+@keyframes crowd-wave { from { transform: rotate(-125deg); } to { transform: rotate(-160deg); } }
+@media (prefers-reduced-motion: reduce) { .crowd-item .cartoon-fig, .crowd-item .arm-r, .crowd-item.new, .crowd-item.swap { animation: none; } }
 
 /* ---- Leaderboard movement ---- */
 .results .row { grid-template-columns: 2.2em 1fr auto auto 2.8em; position: relative; }
@@ -361,36 +364,68 @@ body.is-host .vote-final .vote-kicker { font-size: 1.1rem; }
 .throne-host .flip-video video { width: 100%; height: 100%; display: block; border-radius: 18px; }
 .throne-host .video-slot { width: 100%; height: 100%; }
 
-/* 3rd / 2nd place: a stick figure bows and confetti bursts when the name lands */
+/* 3rd / 2nd place: a cartoon person on a round podium bows forward three times, unhurried (6 s in all),
+   and confetti bursts when the name lands */
 .podium-step { position: relative; }
 .bow-fig { height: 0; opacity: 0; transition: opacity .3s; }
-.bow-fig svg { display: block; width: clamp(70px, 14vw, 120px); height: auto; margin-top: -8px; }
 .podium-step.bowing .bow-fig { height: auto; opacity: 1; }
-.bow-top, .bow-torso, .bow-head, .arm-l, .arm-r { transform-box: view-box; }
-.bow-top, .bow-torso { transform-origin: 60px 110px; }
-.bow-head { transform-origin: 60px 30px; }
-.arm-l, .arm-r { transform-origin: 60px 64px; }
-.bow-hair, .bow-face { transition: none; }
+.pod { width: clamp(110px, 20vw, 150px); margin: -6px auto 0; }
+.pod svg { width: 100%; height: auto; display: block; overflow: visible; }
+body.is-host .pod { width: 220px; }
+.bow-torso { transform-box: view-box; transform-origin: 0px -98px; }
+.bow-head { transform-box: view-box; transform-origin: 0px -228px; }
+.arm-l, .arm-r { transform-box: view-box; }
+.arm-l { transform-origin: -31px -178px; }
+.arm-r { transform-origin: 31px -178px; }
 .bow-hair { opacity: 0; }
-.bowing .bow-top { animation: bow-side 4.2s .15s ease-in-out both; }
-.bowing .bow-torso { animation: bow-fold 4.2s .15s ease-in-out both; }
-.bowing .bow-head { animation: bow-nod 4.2s .15s ease-in-out both; }
-.bowing .arm-l { animation: bow-arm-l 4.2s .15s ease-in-out both; }
-.bowing .arm-r { animation: bow-arm-r 4.2s .15s ease-in-out both; }
-.bowing .bow-face { animation: bow-face 4.2s .15s ease-in-out both; }
-.bowing .bow-hair { animation: bow-hair 4.2s .15s ease-in-out both; }
-@keyframes bow-side {
-  0%, 3% { transform: rotate(0); } 13%, 19% { transform: rotate(-50deg); } 30%, 34% { transform: rotate(0); }
-  44%, 50% { transform: rotate(50deg); } 61%, 65% { transform: rotate(0); } 100% { transform: rotate(0); }
+.bowing .bow-torso { animation: bow-fold 6s .15s ease-in-out both; }
+.bowing .bow-head { animation: bow-nod 6s .15s ease-in-out both; }
+.bowing .arm-l { animation: bow-arm-l 6s .15s ease-in-out both; }
+.bowing .arm-r { animation: bow-arm-r 6s .15s ease-in-out both; }
+.bowing .bow-face { animation: bow-face 6s .15s ease-in-out both; }
+.bowing .bow-hair { animation: bow-hair 6s .15s ease-in-out both; }
+@keyframes bow-fold {
+  0% { transform: scaleY(1) }
+  2.0% { transform: scaleY(1) } 12.0%, 18.0% { transform: scaleY(.58) } 25.0% { transform: scaleY(1.03) } 29.0% { transform: scaleY(1) }
+  36.0% { transform: scaleY(1) } 46.0%, 52.0% { transform: scaleY(.58) } 59.0% { transform: scaleY(1.03) } 63.0% { transform: scaleY(1) }
+  70.0% { transform: scaleY(1) } 80.0%, 86.0% { transform: scaleY(.58) } 93.0% { transform: scaleY(1.03) } 97.0% { transform: scaleY(1) }
+  100% { transform: scaleY(1) }
 }
-/* the forward bow: fold at the hip towards the audience. The body shortens, the head drops and grows, the face
-   turns away (we see the top of the head), the arms hang, then a quick bounce back up */
-@keyframes bow-fold { 0%, 66% { transform: scaleY(1); } 78%, 85% { transform: scaleY(.58); } 91% { transform: scaleY(1.04); } 96%, 100% { transform: scaleY(1); } }
-@keyframes bow-nod { 0%, 66% { transform: translateY(0) scale(1); } 78%, 85% { transform: translateY(34px) scale(1.16); } 91% { transform: translateY(-2px) scale(1); } 96%, 100% { transform: translateY(0) scale(1); } }
-@keyframes bow-arm-l { 0%, 66% { transform: rotate(0); } 78%, 85% { transform: rotate(-14deg); } 96%, 100% { transform: rotate(0); } }
-@keyframes bow-arm-r { 0%, 66% { transform: rotate(0); } 78%, 85% { transform: rotate(14deg); } 96%, 100% { transform: rotate(0); } }
-@keyframes bow-face { 0%, 70% { opacity: 1; } 76%, 86% { opacity: 0; } 92%, 100% { opacity: 1; } }
-@keyframes bow-hair { 0%, 70% { opacity: 0; } 76%, 86% { opacity: 1; } 92%, 100% { opacity: 0; } }
+@keyframes bow-nod {
+  0% { transform: translateY(0) scale(1) }
+  2.0% { transform: translateY(0) scale(1) } 12.0%, 18.0% { transform: translateY(52px) scale(1.14) } 25.0% { transform: translateY(-2px) scale(1) } 29.0% { transform: translateY(0) scale(1) }
+  36.0% { transform: translateY(0) scale(1) } 46.0%, 52.0% { transform: translateY(52px) scale(1.14) } 59.0% { transform: translateY(-2px) scale(1) } 63.0% { transform: translateY(0) scale(1) }
+  70.0% { transform: translateY(0) scale(1) } 80.0%, 86.0% { transform: translateY(52px) scale(1.14) } 93.0% { transform: translateY(-2px) scale(1) } 97.0% { transform: translateY(0) scale(1) }
+  100% { transform: translateY(0) scale(1) }
+}
+@keyframes bow-arm-l {
+  0% { transform: rotate(0) }
+  2.0% { transform: rotate(0) } 12.0%, 18.0% { transform: rotate(-14deg) } 25.0% { transform: rotate(0) } 29.0% { transform: rotate(0) }
+  36.0% { transform: rotate(0) } 46.0%, 52.0% { transform: rotate(-14deg) } 59.0% { transform: rotate(0) } 63.0% { transform: rotate(0) }
+  70.0% { transform: rotate(0) } 80.0%, 86.0% { transform: rotate(-14deg) } 93.0% { transform: rotate(0) } 97.0% { transform: rotate(0) }
+  100% { transform: rotate(0) }
+}
+@keyframes bow-arm-r {
+  0% { transform: rotate(0) }
+  2.0% { transform: rotate(0) } 12.0%, 18.0% { transform: rotate(14deg) } 25.0% { transform: rotate(0) } 29.0% { transform: rotate(0) }
+  36.0% { transform: rotate(0) } 46.0%, 52.0% { transform: rotate(14deg) } 59.0% { transform: rotate(0) } 63.0% { transform: rotate(0) }
+  70.0% { transform: rotate(0) } 80.0%, 86.0% { transform: rotate(14deg) } 93.0% { transform: rotate(0) } 97.0% { transform: rotate(0) }
+  100% { transform: rotate(0) }
+}
+@keyframes bow-face {
+  0% { opacity: 1 }
+  2.0% { opacity: 1 } 12.0%, 18.0% { opacity: 0 } 25.0% { opacity: 1 }
+  36.0% { opacity: 1 } 46.0%, 52.0% { opacity: 0 } 59.0% { opacity: 1 }
+  70.0% { opacity: 1 } 80.0%, 86.0% { opacity: 0 } 93.0% { opacity: 1 }
+  100% { opacity: 1 }
+}
+@keyframes bow-hair {
+  0% { opacity: 0 }
+  2.0% { opacity: 0 } 12.0%, 18.0% { opacity: 1 } 25.0% { opacity: 0 }
+  36.0% { opacity: 0 } 46.0%, 52.0% { opacity: 1 } 59.0% { opacity: 0 }
+  70.0% { opacity: 0 } 80.0%, 86.0% { opacity: 1 } 93.0% { opacity: 0 }
+  100% { opacity: 0 }
+}
 .confetti-burst { position: absolute; left: 50%; top: 56%; width: 0; height: 0; pointer-events: none; z-index: 5; }
 .confetti-burst i { position: absolute; left: 0; top: 0; border-radius: 2px; opacity: 0; animation: confetti-fly var(--d, 1.6s) cubic-bezier(.2, .7, .3, 1) forwards; }
 @keyframes confetti-fly {
@@ -398,6 +433,17 @@ body.is-host .vote-final .vote-kicker { font-size: 1.1rem; }
   55% { opacity: 1; transform: translate(var(--dx), var(--dy)) rotate(calc(var(--rot) * .6)); }
   100% { opacity: 0; transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + 380px)) rotate(var(--rot)); }
 }
-body.is-host .bow-fig svg { width: 170px; }
-@media (prefers-reduced-motion: reduce) { .bowing .bow-top, .bowing .bow-torso, .bowing .bow-head, .bowing .arm-l, .bowing .arm-r, .bowing .bow-face, .bowing .bow-hair, .confetti-burst i { animation: none; } }
-.bow-fig svg { overflow: visible; }
+@media (prefers-reduced-motion: reduce) { .bowing .bow-torso, .bowing .bow-head, .bowing .arm-l, .bowing .arm-r, .bowing .bow-face, .bowing .bow-hair, .confetti-burst i { animation: none; } }
+
+/* character picker (player lobby) and avatar on the score card */
+.cast-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+.cast-pick { position: relative; display: grid; justify-items: center; gap: 2px; padding: 6px 2px 4px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+.cast-pick svg { display: block; width: 100%; max-width: 64px; height: auto; border-radius: 10px; background: #1d0f33; }
+.cast-pick .cast-tag { font-size: .65rem; font-weight: 800; color: var(--muted); min-height: 1em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cast-pick.mine { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); } .cast-pick.mine .cast-tag { color: var(--gold); }
+.cast-pick.taken { opacity: .38; cursor: not-allowed; }
+.my-avatar { display: block; line-height: 0; }
+.my-avatar svg { border-radius: 12px; background: #1d0f33; }
+.my-score.compact .my-avatar { align-self: center; }
+/* the live dethroning scene */
+.throne-host .throne-frame { position: relative; width: min(96vw, calc((100vh - 6rem) * 16 / 9)); container-type: inline-size; }

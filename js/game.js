@@ -11,6 +11,7 @@
 
 export const MIN_PLAYERS = 1;
 export const MAX_PLAYERS = 12;
+export const CHARACTER_COUNT = 12; // selectable cartoon characters (one per seat; see cartoon.js)
 export const MIN_TIMER = 5;
 export const MAX_TIMER = 60;
 export const MIN_QUESTIONS = 4; // always even: the second half plays by flipped rules
@@ -165,6 +166,23 @@ export function connectedPlayers(room) {
   return room.players.filter((p) => p.connected);
 }
 
+function firstFreeCharacter(room) {
+  const used = new Set(room.players.map((p) => p.character));
+  for (let i = 0; i < CHARACTER_COUNT; i++) if (!used.has(i)) return i;
+  return 0;
+}
+
+// Lobby only: a player picks the cartoon character the TV will show for them. Each character is used once per room.
+export function chooseCharacter(room, playerId, index) {
+  if (room.phase !== "lobby") return { error: "Characters can only change in the lobby" };
+  const player = getPlayer(room, playerId);
+  if (!player) return { error: "You are not in this room" };
+  if (!Number.isInteger(index) || index < 0 || index >= CHARACTER_COUNT) return { error: "Not a valid character" };
+  if (room.players.some((p) => p.id !== playerId && p.character === index)) return { error: "Someone already picked that character" };
+  player.character = index;
+  return {};
+}
+
 const cleanName = (name) => String(name || "").trim().slice(0, 20);
 const nameTaken = (room, name, exceptId = null) =>
   room.players.some((p) => p.id !== exceptId && p.name.toLowerCase() === name.toLowerCase());
@@ -178,6 +196,7 @@ export function addPlayer(room, playerId, name, resumeToken = null) {
   const player = {
     id: playerId,
     name: trimmed,
+    character: firstFreeCharacter(room),
     score: 0,
     connected: true,
     resumeToken, // private; never included in a public snapshot
@@ -551,6 +570,7 @@ export function toPublicState(room, viewerId, now) {
       id: p.id,
       name: p.name,
       score: p.score,
+      character: p.character,
       connected: p.connected,
       answered: p.choiceIndex !== null,
       you: p.id === viewerId,

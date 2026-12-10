@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#14081f}svg{display:block}</style></head><body>
+<svg id="s" width="1500" height="900" viewBox="0 0 1500 900"></svg>
+<script type="module">
+import { person, castLook } from "../../js/cartoon.js";
+const names=["Ann","Ben","Cy","Dee","Eli","Fay","Gus","Hana","Ian","Jo","Kai","Lee"];
+let out=""; names.forEach((n,i)=>{ const col=i%6,row=Math.floor(i/6); out+=person({x:130+col*250,y:410+row*430,s:1.2,look:castLook(i),mood:i%4===1?"cheer":"smile",armL:-16,armR:16}); out+=`<text x="${130+col*250}" y="${425+row*430}" fill="#f6efff" font-family="-apple-system,Helvetica" font-weight="800" font-size="26" text-anchor="middle">${n}</text>`; });
+document.getElementById("s").innerHTML=out;
+</script></body></html>
