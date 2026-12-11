@@ -109,8 +109,9 @@ button.choice:active:not(:disabled) { transform: scale(.98); }
 .choice .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .choice.picked { outline: 5px solid #fff; outline-offset: 2px; }
 .choices.locked .choice:not(.picked):not(.right):not(.wrong) { opacity: .45; }
-.choice.right { filter: grayscale(.85) brightness(.7); }
-.choice.wrong { box-shadow: 0 0 0 4px var(--pink), 0 0 28px #ff3d7f66; }
+.choice.right { --c: #2f6bff; color: #fff; box-shadow: 0 0 0 4px #9ec1ff, 0 0 30px #2f6bffaa; }
+.choice.right .letter { color: #9ec1ff; }
+.choice.wrong { box-shadow: 0 0 0 3px var(--pink); }
 .choice .tag { display: block; font-size: .8rem; font-weight: 800; opacity: .85; }
 .choice .who { display: block; font-size: .85rem; font-weight: 700; margin-top: 2px; }
 
@@ -451,3 +452,44 @@ body.is-host .pod { width: 220px; }
 /* join QR on the host lobby */
 .room-qr { display: grid; justify-items: center; gap: 4px; }
 .room-qr svg { width: clamp(120px, 16vw, 190px); height: auto; border-radius: 12px; display: block; }
+
+/* ---- Host lobby: code with a small QR beside it, the players waving underneath ---- */
+.room-codeline { display: flex; align-items: center; justify-content: center; gap: 22px; flex-wrap: wrap; }
+body.is-host .room-codeline .room-qr svg { width: clamp(84px, 7.5vw, 120px); }
+body.is-host .room-codeline .room-qr span { font-size: .8rem; }
+body.is-host .room-code-box { padding: 12px 18px; gap: 4px; background: rgba(12, 6, 36, .55); backdrop-filter: blur(6px); }
+body.is-host .crowd { gap: 12px 14px; max-width: 36rem; margin: 0 auto; }
+body.is-host .crowd-item { width: clamp(80px, 6.6vw, 118px); }
+body.is-host .crowd-name { max-width: 100%; box-sizing: border-box; font-size: .82rem; padding: 3px 10px; }
+/* the stage backdrop on the big screen */
+body.is-host { background: linear-gradient(rgba(10, 5, 30, .25), rgba(10, 5, 30, .45)), url("../img/stage-bg.jpg") center / cover fixed no-repeat, var(--bg); }
+
+/* Rules intro on the big screen: title across the top, then the video as large as it can be. */
+@media (min-aspect-ratio: 4/3) {
+  body.is-host .flip-host.flip-stack { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 10px; text-align: center; min-height: 0; }
+  body.is-host .flip-stack .flip-side { display: contents; }
+  body.is-host .flip-stack .flip-kicker { display: none; }
+  body.is-host .flip-stack .flip-title { order: 1; font-size: clamp(2.2rem, 4.2vw, 3.6rem); }
+  body.is-host .flip-stack .flip-text { order: 2; display: block; font-size: clamp(1rem, 1.5vw, 1.4rem); max-width: 60rem; }
+  body.is-host .flip-stack .flip-text br { display: none; }
+  body.is-host .flip-stack .flip-video { order: 3; width: min(100%, calc((100vh - 15rem) * 16 / 9)); }
+  body.is-host .flip-stack .flip-controls { order: 4; justify-content: center; }
+  body.is-host .flip-stack .flip-note { order: 5; }
+}
+
+/* Long names wrap instead of being cut off with "..." */
+body.is-host .lobby-split .crowd-name, body.is-host .crowd-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; text-align: center; line-height: 1.15; border-radius: 14px; }
+body.is-host .row .nm { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.15; }
+body.is-host .crowd { align-items: flex-start; }
+body.is-host .crowd-item { overflow: visible; }
+body.is-host .crowd-name { width: max-content; max-width: 11rem; overflow-wrap: break-word; word-break: normal; }
+/* items size to their name: figure fixed, name wraps at spaces under it, neighbours never overlap */
+body.is-host .crowd { max-width: 46rem; }
+body.is-host .crowd-item { width: auto; min-width: clamp(80px, 6.6vw, 118px); max-width: 8rem; }
+body.is-host .crowd-fig { width: clamp(80px, 6.6vw, 118px); }
+body.is-host .crowd-name { width: auto; max-width: 100%; }
+
+/* Winner screen: while the scoreboard is still hidden it must not take up room (12 rows pushed the scene down),
+   and the scene stays top-aligned when the scoreboard arrives so nothing jumps. */
+body.is-host .win-host { align-items: start; }
+body.is-host .win-host.win-wait .flip-side { position: absolute; width: 0; height: 0; overflow: hidden; }

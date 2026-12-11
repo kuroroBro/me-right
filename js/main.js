@@ -564,17 +564,21 @@ function renderLobby(st) {
     const opt = (vals, cur, label) => vals.map((v) => `<option value="${v}"${v === cur ? " selected" : ""}>${label(v)}</option>`).join("");
     el.innerHTML = host
       ? `<h1 class="title" style="font-size:clamp(2rem,6vw,3.4rem)">Me <span>Right</span></h1>
+         <div class="lobby-split">
          <div class="room-code-box">
            ${NATIVE
              ? `<span>On your phone, open GonGames, choose Join, then Me Right, and enter the code</span>`
              : `<span>On your phone, go to</span>
            <div class="room-link"><strong style="font-size:1.1rem;letter-spacing:0;padding:0;color:var(--text)">${esc(location.host + location.pathname.replace(/index\.html$/, ""))}</strong></div>
            <span>and enter the code</span>`}
-           <strong id="lobby-code">${esc(st.code)}</strong>
-           <div class="room-qr" title="Scan to join">${qrSvg(NATIVE ? joinLink(st.code, PUBLIC_URL) : joinLink(st.code))}<span>or scan to join</span></div>
+           <div class="room-codeline">
+             <strong id="lobby-code">${esc(st.code)}</strong>
+             <div class="room-qr" title="Scan to join">${qrSvg(NATIVE ? joinLink(st.code, PUBLIC_URL) : joinLink(st.code))}<span>scan to join</span></div>
+           </div>
            <button class="btn btn-small" data-act="copy">Copy join link</button>
          </div>
-         <div id="lobby-roster" class="roster"></div>
+         <div class="lobby-players"><div id="lobby-roster" class="roster"></div></div>
+         </div>
          <p id="lobby-hint" class="muted" style="text-align:center"></p>
          <div class="panel">
            <h2>Game settings</h2>
@@ -818,12 +822,12 @@ function buildFlip(st) {
 function buildIntro(st) {
   const text = `<p class="flip-kicker">How to play</p>
       <h2 class="flip-title">BE WRONG!</h2>
-      <p class="flip-text">First half: pick the <strong>WRONG</strong> answer, fast.<br>On number questions the farther from the truth, the more it pays.<br>Halfway, the rules flip.</p>`;
+      <p class="flip-text">First half: pick the <strong>WRONG</strong> answer, fast. <br>On number questions the farther from the truth, the more it pays. <br>Halfway, the rules flip.</p>`;
   if (mode !== "host") {
     return `<div class="flip">${text}<p class="status">Watch the big screen…</p></div>`;
   }
   const auto = st.settings.revealAdvanceSeconds > 0;
-  return `<div class="flip flip-host">
+  return `<div class="flip flip-host flip-stack">
       <div class="flip-video"><div class="video-slot" data-src="video/intro.mp4"></div><button class="unmute" data-act="sound">🔊 Tap for sound</button></div>
       <div class="flip-side">
         ${text}
