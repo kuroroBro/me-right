@@ -42,6 +42,8 @@ export const DEFAULT_SETTINGS = {
   timerSeconds: 15,
   revealAdvanceSeconds: 0, // 0 = the host taps Next
   mix: "mixed",
+  categories: [], // empty = every category
+  noRepeat: true, // the host remembers asked questions and avoids them while fresh ones remain
 };
 
 const clampInt = (v, lo, hi, fallback) => {
@@ -58,6 +60,8 @@ export function sanitizeSettings(raw = {}) {
     timerSeconds: clampInt(raw.timerSeconds, MIN_TIMER, MAX_TIMER, DEFAULT_SETTINGS.timerSeconds),
     revealAdvanceSeconds: clampInt(raw.revealAdvanceSeconds, 0, 30, DEFAULT_SETTINGS.revealAdvanceSeconds),
     mix: MIXES.includes(raw.mix) ? raw.mix : DEFAULT_SETTINGS.mix,
+    categories: Array.isArray(raw.categories) ? [...new Set(raw.categories.filter((c) => typeof c === "string"))].slice(0, 80) : [],
+    noRepeat: raw.noRepeat === undefined ? DEFAULT_SETTINGS.noRepeat : !!raw.noRepeat,
   };
 }
 
@@ -112,20 +116,45 @@ export function makeQuestion(e, rng = Math.random) {
   };
 }
 
-export function buildDeck(pool, { count = DEFAULT_SETTINGS.questionCount, mix = "mixed" } = {}, rng = Math.random) {
+// Identity of a pool entry across games (the host remembers these to avoid repeats).
+export const entryKey = (e) => `${e.t}:${e.q}`;
+
+export function categoriesOf(pool) {
+  const counts = new Map();
+  for (const e of pool) counts.set(e.c, (counts.get(e.c) || 0) + 1);
+  return [...counts].map(([name, count]) => ({ name, count }));
+}
+
+const inSelection = (pool, mix, categories) => {
   const wanted = mix === "binary" ? ["b"] : mix === "number" ? ["n"] : ["b", "n"];
-  const eligible = shuffle(pool.filter((e) => wanted.includes(e.t)), rng);
-  let n = Math.min(count, eligible.length);
+  return pool.filter((e) => wanted.includes(e.t) && (!categories || !categories.length || categories.includes(e.c)));
+};
+
+// How many questions match the mix and categories, and how many of those the host has not used yet.
+export function availableCount(pool, { mix = "mixed", categories = [] } = {}, used = null) {
+  const all = inSelection(pool, mix, categories);
+  return { total: all.length, fresh: used ? all.filter((e) => !used.has(entryKey(e))).length : all.length };
+}
+
+// Fresh (unused) questions first; if there are not enough, the rest is topped up with used ones.
+export function buildDeck(pool, { count = DEFAULT_SETTINGS.questionCount, mix = "mixed", categories = [], used = null } = {}, rng = Math.random) {
+  const all = inSelection(pool, mix, categories);
+  let n = Math.min(count, all.length);
   if (n > 1) n -= n % 2; // keep the two halves the same size
-  return eligible.slice(0, n).map((e) => makeQuestion(e, rng));
+  const shuffled = shuffle(all, rng);
+  const ordered = used ? [...shuffled.filter((e) => !used.has(entryKey(e))), ...shuffled.filter((e) => used.has(entryKey(e)))] : shuffled;
+  return ordered.slice(0, n).map((e) => makeQuestion(e, rng));
 }
 
 // Rapid-fire questions: words first (two choices read fast), never one already asked this game.
-export function buildRapid(pool, asked, count = RAPID_COUNT, rng = Math.random) {
-  const used = new Set(asked.map((q) => q.q));
-  const fresh = shuffle(pool.filter((e) => !used.has(e.q)), rng);
-  const ordered = [...fresh.filter((e) => e.t === "b"), ...fresh.filter((e) => e.t !== "b")];
-  return ordered.slice(0, count).map((e) => makeQuestion(e, rng));
+// They come from the chosen categories, unused ones first.
+export function buildRapid(pool, asked, count = RAPID_COUNT, rng = Math.random, { categories = [], used = null } = {}) {
+  const taken = new Set(asked.map((q) => q.q));
+  const fresh = shuffle(inSelection(pool, "mixed", categories).filter((e) => !taken.has(e.q)), rng);
+  const unused = used ? fresh.filter((e) => !used.has(entryKey(e))) : fresh;
+  const rest = used ? fresh.filter((e) => used.has(entryKey(e))) : [];
+  const words = (list) => [...list.filter((e) => e.t === "b"), ...list.filter((e) => e.t !== "b")];
+  return [...words(unused), ...words(rest)].slice(0, count).map((e) => makeQuestion(e, rng));
 }
 
 // ---------- Room ----------
@@ -146,6 +175,7 @@ export function createRoom(code, settings = {}) {
     winnerIds: null,
     answerSeq: 0,
     mainCount: 0,
+    repeatedCount: 0, // questions in this game's deck that the host had already used (ran out of fresh ones)
     rapidDeck: [],
     rapid: false,
     votes: {},
@@ -251,6 +281,8 @@ export function currentSettings(room) {
     timerSeconds: room.timerSeconds,
     revealAdvanceSeconds: room.revealAdvanceSeconds,
     mix: room.mix,
+    categories: room.categories,
+    noRepeat: room.noRepeat,
   };
 }
 
@@ -289,15 +321,19 @@ export function modeOf(room, index = room.qIndex) {
   return f !== null && index >= f ? "right" : "wrong";
 }
 
-export function startGame(room, pool, now, rng = Math.random) {
+// `used`: a Set of entryKey()s the host has already asked (only consulted when room.noRepeat is on).
+export function startGame(room, pool, now, rng = Math.random, used = null) {
   if (room.phase !== "lobby") return { error: "Game already started" };
   if (connectedPlayers(room).length < MIN_PLAYERS) return { error: "Need at least one player" };
-  const deck = buildDeck(pool, { count: room.questionCount, mix: room.mix }, rng);
-  if (deck.length === 0) return { error: "No questions available for this mix" };
+  const avoid = room.noRepeat ? used : null;
+  const deck = buildDeck(pool, { count: room.questionCount, mix: room.mix, categories: room.categories, used: avoid }, rng);
+  if (deck.length === 0) return { error: "No questions match these categories and question types" };
+  room.repeatedCount = avoid ? deck.filter((q) => avoid.has(q.key)).length : 0;
   room.deck = deck;
   room.mainCount = deck.length;
-  room.rapidDeck = buildRapid(pool, deck, RAPID_COUNT, rng);
+  room.rapidDeck = buildRapid(pool, deck, RAPID_COUNT, rng, { categories: room.categories, used: avoid });
   room.rapid = false;
+  room.rapidMarked = false;
   room.votes = {};
   room.voteResult = null;
   room.leadersBefore = [];

@@ -48,3 +48,12 @@ test("resume tokens are long and unique", () => {
   assert.match(a, /^[0-9a-f]{32}$/);
   assert.notEqual(a, s.newResumeToken());
 });
+
+test("used questions round-trip and clear", () => {
+  const m = new Map(); const st = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
+  assert.equal(s.loadUsed(st).size, 0);
+  s.saveUsed(new Set(["b:one", "n:two"]), st);
+  assert.deepEqual([...s.loadUsed(st)], ["b:one", "n:two"]);
+  s.clearUsed(st);
+  assert.equal(s.loadUsed(st).size, 0);
+});

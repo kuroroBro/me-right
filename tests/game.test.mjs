@@ -565,3 +565,56 @@ test("a leader who stays on top is not dethroned, and play again clears the fina
   assert.equal(r.rapid, false);
   assert.equal(r.mainCount, 0);
 });
+
+// ---------- categories and no-repeat ----------
+const mkq = (t, c, i) => (t === "b" ? { t, c, q: `${c} ${i}?`, r: "yes", w: "no" } : { t, c, q: `${c} num ${i}?`, a: 10, w: [5, 20, 40] });
+const CATPOOL = [...Array(12)].map((_, i) => mkq("b", "A", i)).concat([...Array(12)].map((_, i) => mkq("b", "B", i)), [...Array(4)].map((_, i) => mkq("n", "C", i)));
+
+test("settings: categories and noRepeat are sanitised, noRepeat defaults on", () => {
+  const s = g.sanitizeSettings({ categories: ["A", "A", 7, "B"] });
+  assert.deepEqual(s.categories, ["A", "B"]);
+  assert.equal(s.noRepeat, true);
+  assert.equal(g.sanitizeSettings({ noRepeat: false }).noRepeat, false);
+  assert.deepEqual(g.sanitizeSettings({ categories: "A" }).categories, []);
+});
+
+test("buildDeck only uses the chosen categories", () => {
+  const deck = g.buildDeck(CATPOOL, { count: 10, categories: ["B"] }, seeded(1));
+  assert.equal(deck.length, 10);
+  assert.ok(deck.every((q) => q.c === "B"));
+  assert.equal(g.buildDeck(CATPOOL, { count: 10, categories: ["C"], mix: "binary" }, seeded(1)).length, 0);
+});
+
+test("buildDeck avoids used questions while fresh ones remain", () => {
+  const used = new Set(CATPOOL.slice(0, 12).map(g.entryKey)); // all of A
+  const deck = g.buildDeck(CATPOOL, { count: 10, categories: ["A", "B"], used }, seeded(2));
+  assert.ok(deck.every((q) => q.c === "B"));
+});
+
+test("buildDeck tops up with used questions when fresh ones run out", () => {
+  const used = new Set(CATPOOL.filter((e) => e.c === "A").slice(0, 9).map(g.entryKey)); // 3 fresh left in A
+  const deck = g.buildDeck(CATPOOL, { count: 8, categories: ["A"], used }, seeded(3));
+  assert.equal(deck.length, 8);
+  assert.equal(deck.filter((q) => !used.has(q.key)).length, 3);
+});
+
+test("startGame honours categories, reports repeats, and remembers nothing itself", () => {
+  const r = room({ categories: ["A"], noRepeat: true });
+  const used = new Set(CATPOOL.filter((e) => e.c === "A").slice(0, 9).map(g.entryKey));
+  assert.deepEqual(g.startGame(r, CATPOOL, T0, noFlip, used), {});
+  assert.ok(r.deck.every((q) => q.c === "A"));
+  assert.equal(r.repeatedCount, 7); // 10 asked, only 3 fresh
+  assert.ok(r.rapidDeck.every((q) => q.c === "A"));
+  const off = room({ categories: ["A"], noRepeat: false });
+  g.startGame(off, CATPOOL, T0, noFlip, used);
+  assert.equal(off.repeatedCount, 0);
+  const none = room({ categories: ["C"], mix: "binary" });
+  assert.ok(g.startGame(none, CATPOOL, T0, noFlip).error);
+});
+
+test("availableCount and categoriesOf", () => {
+  assert.deepEqual(g.categoriesOf(CATPOOL), [{ name: "A", count: 12 }, { name: "B", count: 12 }, { name: "C", count: 4 }]);
+  const used = new Set(CATPOOL.slice(0, 5).map(g.entryKey));
+  assert.deepEqual(g.availableCount(CATPOOL, { categories: ["A"] }, used), { total: 12, fresh: 7 });
+  assert.deepEqual(g.availableCount(CATPOOL, { mix: "number" }, null), { total: 4, fresh: 4 });
+});

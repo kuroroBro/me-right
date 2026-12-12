@@ -493,3 +493,12 @@ body.is-host .crowd-name { width: auto; max-width: 100%; }
    and the scene stays top-aligned when the scoreboard arrives so nothing jumps. */
 body.is-host .win-host { align-items: start; }
 body.is-host .win-host.win-wait .flip-side { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Host lobby: category chips */
+.cat-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 10px; }
+.cat-tools .norepeat { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; margin: 0; }
+.cat-tools .norepeat input { width: auto; flex: none; margin: 0; }
+.catchips { display: flex; flex-wrap: wrap; gap: 8px; }
+.catchip { font: inherit; font-weight: 700; font-size: .9rem; color: var(--muted, #b9c2ff); background: transparent; border: 2px solid rgba(255,255,255,.25); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+.catchip small { opacity: .7; font-weight: 600; }
+.catchip.on { color: #fff; background: #2f6bff; border-color: #9ec1ff; }

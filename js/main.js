@@ -10,6 +10,8 @@ import { person, castLook, portrait, CAST_SIZE } from "./cartoon.js";
 import { mountThrone, mountWinner } from "./throne.js";
 import * as G from "./game.js";
 import { POOL } from "./questions.js";
+const CATEGORY_LIST = G.categoriesOf(POOL);
+let usedSet = new Set(); // questions this host already asked (loaded from storage when hosting starts)
 import { hostRoom, joinRoom, normalizeCode } from "./room.js";
 import * as store from "./storage.js";
 
@@ -109,6 +111,10 @@ function nativeReport() {
     code: st.code,
     players: st.players.map((p) => ({ name: p.name, connected: p.connected, answered: p.answered, score: p.score })),
     settings: st.settings,
+    categoryList: CATEGORY_LIST,
+    pool: G.availableCount(POOL, st.settings, st.settings.noRepeat ? usedSet : null),
+    usedCount: usedSet.size,
+    repeated: room.repeatedCount || 0,
     qIndex: st.qIndex,
     total: st.total,
     flipAt: st.flipAt,
@@ -136,9 +142,15 @@ window.meRight = {
   act: (a) => mode === "host" && hostAction(a),
   set(key, value) {
     if (mode !== "host") return;
-    const r = G.setSettings(room, { [key]: key === "mix" ? String(value) : Number(value) });
+    const v = key === "mix" ? String(value) : key === "categories" ? (Array.isArray(value) ? value : []) : key === "noRepeat" ? !!value : Number(value);
+    const r = G.setSettings(room, { [key]: v });
     if (r.error) toast(r.error);
     else store.saveSettings(G.currentSettings(room));
+    pushState();
+  },
+  resetUsed() {
+    if (mode !== "host") return;
+    usedSet = new Set(); store.clearUsed(); toast("Question history cleared.");
     pushState();
   },
   leave: () => leaveRoom(),
@@ -151,6 +163,7 @@ async function startHost() {
   setHomeError("");
   $("host-btn").disabled = true;
   room = G.createRoom("----", store.loadSettings());
+  usedSet = store.loadUsed();
   try {
     net = await hostRoom({
       onMessage: onHostMessage,
@@ -181,6 +194,12 @@ async function startHost() {
 
 function pushState() {
   if (!room || !net) return;
+  // The rapid-fire questions count as asked once that round really begins.
+  if (room.rapid && !room.rapidMarked && room.noRepeat) {
+    room.rapidMarked = true;
+    for (const q of room.rapidDeck) usedSet.add(q.key);
+    store.saveUsed(usedSet);
+  }
   const now = Date.now();
   net.broadcastEach("state", (id) => G.toPublicState(room, id, now));
   render(G.toPublicState(room, null, now));
@@ -234,7 +253,10 @@ function hostAction(act) {
   sound.unlock(); // any host click is the permission browsers want before playing sound
   const now = Date.now();
   let r = {};
-  if (act === "start") r = G.startGame(room, POOL, now);
+  if (act === "start") {
+    r = G.startGame(room, POOL, now, Math.random, usedSet);
+    if (!r.error && room.noRepeat) { for (const q of room.deck) usedSet.add(q.key); store.saveUsed(usedSet); }
+  }
   else if (act === "next") r = G.advanceQuestion(room, now);
   else if (act === "replay" && winScene) return winScene.restart();
   else if (act === "replay") { G.holdVideoPhase(room, now); return flipVideo((v) => { v.currentTime = 0; videoScreen().classList.remove("flip-ended"); nativeReport(); v.muted = false; v.volume = 1; syncSoundButton(v); v.play().catch(() => { v.muted = true; syncSoundButton(v); v.play().catch(() => {}); }); }); }
@@ -589,6 +611,16 @@ function renderLobby(st) {
              <div><label for="set-reveal">After each answer</label><select id="set-reveal" data-set="revealAdvanceSeconds">${opt([0, 5, 8], s.revealAdvanceSeconds, (v) => (v === 0 ? "Host taps Next" : `Auto after ${v}s`))}</select></div>
            </div>
          </div>
+         <div class="panel">
+           <h2>Categories</h2>
+           <div class="cat-tools">
+             <button class="btn btn-small" data-cat-all="1">All</button>
+             <label class="norepeat"><input type="checkbox" id="set-norepeat" ${s.noRepeat ? "checked" : ""}> Don't repeat questions</label>
+             <button class="btn btn-small" id="reset-used" type="button">Reset history</button>
+           </div>
+           <div class="catchips">${CATEGORY_LIST.map((c) => `<button type="button" class="catchip" data-cat="${esc(c.name)}">${esc(c.name)} <small>${c.count}</small></button>`).join("")}</div>
+           <p id="cat-info" class="muted" style="margin:8px 0 0;font-size:.85rem"></p>
+         </div>
          <div class="lobby-actions">
            <button id="start-btn" class="btn btn-gold btn-big" data-act="start">Start game</button>
            <button class="btn" data-act="close">Close room</button>
@@ -615,6 +647,12 @@ function renderLobby(st) {
     for (const sel of el.querySelectorAll("select[data-set]")) {
       if (document.activeElement !== sel) sel.value = String(st.settings[sel.dataset.set]);
     }
+    const chosen = st.settings.categories.length ? st.settings.categories : CATEGORY_LIST.map((c) => c.name);
+    for (const b of el.querySelectorAll("[data-cat]")) b.classList.toggle("on", chosen.includes(b.dataset.cat));
+    $("set-norepeat").checked = st.settings.noRepeat;
+    const pool = G.availableCount(POOL, st.settings, st.settings.noRepeat ? usedSet : null);
+    $("cat-info").textContent = `${pool.total} questions in this selection` + (st.settings.noRepeat ? `, ${pool.fresh} not used yet` : "") + (pool.total < st.settings.questionCount ? ". Fewer than the game length: choose more categories." : "");
+    $("start-btn").disabled = live.length < G.MIN_PLAYERS || pool.total === 0;
   } else {
     updateCharPicker(st.players);
     const me = st.players.find((p) => p.you);
@@ -1245,7 +1283,27 @@ document.addEventListener("click", (e) => {
   }
 });
 
+function applySetting(patch) {
+  const r = G.setSettings(room, patch);
+  if (r.error) toast(r.error);
+  else store.saveSettings(G.currentSettings(room));
+  pushState();
+}
+document.addEventListener("click", (e) => {
+  if (mode !== "host" || !room) return;
+  const cat = e.target.closest("[data-cat]");
+  if (cat) {
+    const all = CATEGORY_LIST.map((c) => c.name);
+    const cur = room.categories.length ? room.categories : all;
+    const next = cur.includes(cat.dataset.cat) ? cur.filter((n) => n !== cat.dataset.cat) : [...cur, cat.dataset.cat];
+    if (!next.length) return toast("Keep at least one category.");
+    return applySetting({ categories: next.length === all.length ? [] : next });
+  }
+  if (e.target.closest("[data-cat-all]")) return applySetting({ categories: [] });
+  if (e.target.closest("#reset-used")) { usedSet = new Set(); store.clearUsed(); toast("Question history cleared."); pushState(); }
+});
 document.addEventListener("change", (e) => {
+  if (e.target.id === "set-norepeat" && mode === "host" && room) return applySetting({ noRepeat: e.target.checked });
   const sel = e.target.closest("select[data-set]");
   if (!sel || mode !== "host") return;
   const v = sel.dataset.set === "mix" ? sel.value : Number(sel.value);

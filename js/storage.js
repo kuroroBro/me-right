@@ -4,7 +4,7 @@
 
 import { DEFAULT_SETTINGS, sanitizeSettings } from "./game.js";
 
-const KEYS = { settings: "meright.settings", name: "meright.name", session: "meright.session" };
+const KEYS = { settings: "meright.settings", name: "meright.name", session: "meright.session", used: "meright.used" };
 const SESSION_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 
 function defaultStore() {
@@ -71,4 +71,21 @@ export function saveSession({ code, token, name }, now = Date.now(), store = def
 
 export function clearSession(store = defaultStore()) {
   write(KEYS.session, null, store);
+}
+
+// Questions this host has already asked (entryKey()s), so a "don't repeat" game can avoid them.
+// Kept per device; capped so it never grows without bound.
+const USED_MAX = 4000;
+
+export function loadUsed(store = defaultStore()) {
+  const v = read(KEYS.used, store);
+  return new Set(Array.isArray(v) ? v.filter((k) => typeof k === "string") : []);
+}
+
+export function saveUsed(used, store = defaultStore()) {
+  write(KEYS.used, [...used].slice(-USED_MAX), store);
+}
+
+export function clearUsed(store = defaultStore()) {
+  write(KEYS.used, null, store);
 }
